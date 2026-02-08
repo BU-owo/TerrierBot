@@ -8,7 +8,6 @@ async def setup(bot : TerrierBot):
 class HelloCog(commands.Cog, name="Hello"):
     def __init__(self, bot : TerrierBot):
         self.bot : TerrierBot = bot
-
         print("Hello Cog Ready")        
 
     @commands.Cog.listener()
