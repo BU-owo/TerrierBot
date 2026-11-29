@@ -70,18 +70,10 @@ DAY_LINE = "✧ Day {day}! ✧"
 BODY_LINE = "🎁 Collect a new owo every day of the month! ✨"
 OPENED_LINE = "🎁 Opened by **{user}**"
 TEST_FOOTER = "✧ test gift, doesn't count"
-# Left-bar color, picked by day % 5: candy red, pine green, ice blue, gold, pink.
-DAY_COLORS = [
-    discord.Color(0xE63946),
-    discord.Color(0x2D6A4F),
-    discord.Color(0x9BD3F2),
-    discord.Color(0xF4C430),
-    discord.Color(0xFF8FB1),
-]
-
-
-def _day_color(day: int) -> discord.Color:
-    return DAY_COLORS[day % len(DAY_COLORS)]
+# Small caption under the revealed picture.
+REVEAL_FOOTER = "✧ see past days with /advent [day] ✧"
+# Left-bar color for every advent embed: icy blue.
+EMBED_COLOR = discord.Color(0x9BD3F2)
 
 
 def _is_mod_member(user: discord.abc.User) -> bool:
@@ -121,14 +113,14 @@ def _at(day: int, hour: int, minute: int = 0) -> datetime:
 def _gift_embed(day: int, *, opened_by: str | None = None, test: bool = False) -> discord.Embed:
     lines = [
         BORDER,
-        "",
+        f"# {GIFT_TITLE}",
         f"**{DAY_LINE.format(day=day)}**",
         BODY_LINE,
     ]
     if opened_by is not None:
         lines += ["", OPENED_LINE.format(user=discord.utils.escape_markdown(opened_by))]
     lines += ["", BORDER]
-    embed = discord.Embed(title=GIFT_TITLE, description="\n".join(lines), color=_day_color(day))
+    embed = discord.Embed(description="\n".join(lines), color=EMBED_COLOR)
     if test:
         embed.set_footer(text=TEST_FOOTER)
     return embed
@@ -369,13 +361,13 @@ class AdventCog(commands.Cog, name="Advent", description="The December owodvent 
         embed = discord.Embed(
             description="\n".join([
                 BORDER,
-                "",
+                f"**{GIFT_TITLE}**",
                 f"# ✧ Day {day}: {discord.utils.escape_markdown(name)} ✧",
             ]),
-            color=_day_color(day),
+            color=EMBED_COLOR,
         )
         embed.set_image(url=f"attachment://{file.filename}")
-        embed.set_footer(text=BORDER)
+        embed.set_footer(text=REVEAL_FOOTER)
         await destination.send(embed=embed, file=file, allowed_mentions=discord.AllowedMentions.none())
         return True
 
