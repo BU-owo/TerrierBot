@@ -62,8 +62,26 @@ CACHE_META_KEY = "advent_cache"
 # real per-day state so a test can never block or mark a real day.
 TEST_OPENED_KEY = "advent_test_opened"
 
-# Plain unicode symbols (not emoji) so Discord renders them as text, not emoji images.
-SPARKLE_ROW = "✦ ❅ ✧ ❆ ✦ ❅ ✧ ❆ ✦ ❅ ✧ ❆ ✦"
+# ── Gift look (tweak freely) ─────────────────────────────────────────────────
+# Mostly delicate unicode glyphs, with a few emoji as accents.
+BORDER = "₊˚｡⋆❆⋆｡˚₊ ₊˚｡⋆❆⋆｡˚₊ ₊˚｡⋆❆⋆｡˚₊"
+GIFT_TITLE = "❄️ owodvent calendar ❄️"
+DAY_LINE = "✧ Day {day}! ✧"
+BODY_LINE = "🎁 Collect a new owo every day of the month! ✨"
+OPENED_LINE = "🎁 Opened by **{user}**"
+TEST_FOOTER = "✧ test gift, doesn't count"
+# Left-bar color, picked by day % 5: candy red, pine green, ice blue, gold, pink.
+DAY_COLORS = [
+    discord.Color(0xE63946),
+    discord.Color(0x2D6A4F),
+    discord.Color(0x9BD3F2),
+    discord.Color(0xF4C430),
+    discord.Color(0xFF8FB1),
+]
+
+
+def _day_color(day: int) -> discord.Color:
+    return DAY_COLORS[day % len(DAY_COLORS)]
 
 
 def _is_mod_member(user: discord.abc.User) -> bool:
@@ -102,20 +120,17 @@ def _at(day: int, hour: int, minute: int = 0) -> datetime:
 
 def _gift_embed(day: int, *, opened_by: str | None = None, test: bool = False) -> discord.Embed:
     lines = [
-        SPARKLE_ROW,
-        SPARKLE_ROW,
+        BORDER,
         "",
-        "# ✧ owodvent calendar ✧",
-        f"❆ **Day {day}!** ❆",
-        "Collect a new owo every day of the month!",
-        "",
+        f"**{DAY_LINE.format(day=day)}**",
+        BODY_LINE,
     ]
     if opened_by is not None:
-        lines += [f"✦ Opened by **{discord.utils.escape_markdown(opened_by)}** ✦", ""]
-    lines += [SPARKLE_ROW, SPARKLE_ROW]
-    embed = discord.Embed(description="\n".join(lines), color=discord.Color.from_rgb(170, 220, 255))
+        lines += ["", OPENED_LINE.format(user=discord.utils.escape_markdown(opened_by))]
+    lines += ["", BORDER]
+    embed = discord.Embed(title=GIFT_TITLE, description="\n".join(lines), color=_day_color(day))
     if test:
-        embed.set_footer(text="✧ test gift, doesn't count")
+        embed.set_footer(text=TEST_FOOTER)
     return embed
 
 
@@ -353,15 +368,14 @@ class AdventCog(commands.Cog, name="Advent", description="The December owodvent 
         # so the bottom rows go in the footer to frame the picture.
         embed = discord.Embed(
             description="\n".join([
-                SPARKLE_ROW,
-                SPARKLE_ROW,
+                BORDER,
                 "",
                 f"# ✧ Day {day}: {discord.utils.escape_markdown(name)} ✧",
             ]),
-            color=discord.Color.from_rgb(170, 220, 255),
+            color=_day_color(day),
         )
         embed.set_image(url=f"attachment://{file.filename}")
-        embed.set_footer(text=f"{SPARKLE_ROW}\n{SPARKLE_ROW}")
+        embed.set_footer(text=BORDER)
         await destination.send(embed=embed, file=file, allowed_mentions=discord.AllowedMentions.none())
         return True
 
