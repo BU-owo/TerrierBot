@@ -62,7 +62,8 @@ CACHE_META_KEY = "advent_cache"
 # real per-day state so a test can never block or mark a real day.
 TEST_OPENED_KEY = "advent_test_opened"
 
-SPARKLE_ROW = "✨❄️✨❄️✨❄️✨❄️✨❄️✨"
+# Plain unicode symbols (not emoji) so Discord renders them as text, not emoji images.
+SPARKLE_ROW = "✦ ❅ ✧ ❆ ✦ ❅ ✧ ❆ ✦ ❅ ✧ ❆ ✦"
 
 
 def _is_mod_member(user: discord.abc.User) -> bool:
@@ -104,17 +105,17 @@ def _gift_embed(day: int, *, opened_by: str | None = None, test: bool = False) -
         SPARKLE_ROW,
         SPARKLE_ROW,
         "",
-        "✨ **owodvent calendar** ✨",
-        f"❄️ **Day {day}!** ❄️",
+        "# ✧ owodvent calendar ✧",
+        f"❆ **Day {day}!** ❆",
         "Collect a new owo every day of the month!",
         "",
     ]
     if opened_by is not None:
-        lines += [f"🎁 Opened by **{discord.utils.escape_markdown(opened_by)}** 🎁", ""]
+        lines += [f"✦ Opened by **{discord.utils.escape_markdown(opened_by)}** ✦", ""]
     lines += [SPARKLE_ROW, SPARKLE_ROW]
     embed = discord.Embed(description="\n".join(lines), color=discord.Color.from_rgb(170, 220, 255))
     if test:
-        embed.set_footer(text="🧪 test gift, doesn't count")
+        embed.set_footer(text="✧ test gift, doesn't count")
     return embed
 
 
@@ -132,7 +133,7 @@ class AdventGiftButton(
             discord.ui.Button(
                 label="Click to Open Gift",
                 emoji="🎁",
-                style=discord.ButtonStyle.success,
+                style=discord.ButtonStyle.primary,
                 custom_id=f"advent:{'test' if test else 'open'}:{day}",
             )
         )
@@ -348,9 +349,20 @@ class AdventCog(commands.Cog, name="Advent", description="The December owodvent 
         if result is None:
             return False
         name, file = result
-        await destination.send(
-            f"Day {day}: {name}", file=file, allowed_mentions=discord.AllowedMentions.none()
+        # Same decor as the gift. Embed images always sit below the description,
+        # so the bottom rows go in the footer to frame the picture.
+        embed = discord.Embed(
+            description="\n".join([
+                SPARKLE_ROW,
+                SPARKLE_ROW,
+                "",
+                f"# ✧ Day {day}: {discord.utils.escape_markdown(name)} ✧",
+            ]),
+            color=discord.Color.from_rgb(170, 220, 255),
         )
+        embed.set_image(url=f"attachment://{file.filename}")
+        embed.set_footer(text=f"{SPARKLE_ROW}\n{SPARKLE_ROW}")
+        await destination.send(embed=embed, file=file, allowed_mentions=discord.AllowedMentions.none())
         return True
 
     # ── posting ──────────────────────────────────────────────────────────────
