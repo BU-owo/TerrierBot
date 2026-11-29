@@ -29,6 +29,7 @@ TerrierBot currently supports:
 - Silent message-edit tracking, viewable on demand by mods through `viewedits` (reply, ID, or link) without auto-posting every edit to the logs
 - Thanksgiving thank-you form through `thankyou`: posts an embed whose button opens a pop-up Discord form (their name, why you're thankful, optional sign-off). Submissions are saved, appended to the Google Sheet when `sheets_service_account.json` is present, and exportable as CSV with `thankfulexport`
 - Thanksgiving week nudges: very active chatters get a playful reminder with a button that opens the thank-you form (runs through Friday 11/27 at noon ET)
+- December owodvent calendar: a daily gift embed whose first clicker reveals that day's picture (images come from a mod upload channel), with past days viewable through `advent`
 - Full member export through `exportall`: a CSV of every member's names, roles, join date and message activity level, DMed to the mod who ran it
 - Mod self-lock-in through `modlockin`/`modlockinstop`: messages sent outside the mod category get deleted and publicly reposted (webhook, their name/pfp) as a callout until time's up or they cancel it
 
@@ -137,6 +138,9 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=squadping <name>` / `/squadping` | Ping everyone on a squad-ping list you're a member of (30s per-user cooldown) |
 | `=squadpingdelete <name>` / `/squadpingdelete` | Permanently delete a squad-ping list (mod role required) |
 | `=rule [number]` / `/rule [number]` | Show a server rule by number, or the full numbered list if left blank |
+| `=advent [day]` / `/advent [day]` | Show an owodvent calendar picture: today's once it's been opened, or any past December day (autocomplete lists the ones available) |
+| `=adventpost <day>` / `/adventpost day:` | Post a test gift for any day (0-31) right now in the test channel, bypassing the schedule. Day 0 is a reserved test day (upload captioned `0 test`). Test gifts and their reveals stay in the test channel and don't touch the real calendar (mod role required) |
+| *(no command)* owodvent calendar | Every December day, a "Click to Open Gift" embed is posted at a random time between 10 AM and 10 PM ET once chat is active (5+ messages in 10 min), or at 9:30 PM regardless. First click wins and reveals that day's picture from the upload channel; unopened gifts are reposted every 20 min, up to 3 times |
 
 ### Moderation, feedback, and management
 
