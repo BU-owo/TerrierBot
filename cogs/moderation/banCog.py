@@ -13,6 +13,7 @@ from discord.ext import commands, tasks
 from bot import Context, TerrierBot
 from .warningsCog import RULES
 from ..logging.caseLogCog import record_case
+from ..logging.joinLeaveCog import get_join_invite
 from ..logging.logConfig import (
     LogChannels,
     LogColors,
@@ -292,6 +293,8 @@ class BanCog(
         if rule is not None:
             lines.append(f"**Rule:** {rule}. {RULES[rule]}")
         lines.append(f"**Reason:** {reason}")
+        if rule == 8:
+            lines.append(f"**Joined via:** {get_join_invite(target_id) or 'Unknown'}")
         if purge_seconds > 0:
             lines.append(f"**Message purge:** last {format_duration(timedelta(seconds=purge_seconds))}, server-wide")
         if unban_at is not None:
