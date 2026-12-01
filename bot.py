@@ -343,12 +343,41 @@ class TerrierBot(commands.Bot):
             return
         await self.report_exception(category="event", affected=event_method, error=exc)
 
+    def _user_install_only_commands(self) -> list[app_commands.Command[Any, ..., Any] | app_commands.Group]:
+        """Global commands installable only to a user's account (not guilds)."""
+        return [
+            cmd for cmd in self.tree.get_commands()
+            if isinstance(cmd, (app_commands.Command, app_commands.Group))
+            and cmd.allowed_installs is not None
+            and cmd.allowed_installs.user
+            and not cmd.allowed_installs.guild
+        ]
+
+    def copy_global_to_guild(self, guild: discord.abc.Snowflake) -> None:
+        """copy_global_to, minus user-install-only commands (those stay global)."""
+        self.tree.copy_global_to(guild=guild)
+        for cmd in self._user_install_only_commands():
+            _ = self.tree.remove_command(cmd.name, guild=guild)
+
+    async def _sync_user_install_commands(self) -> None:
+        """Upsert user-install-only commands globally, one by one, so other
+        global commands are left as they are."""
+        assert self.application_id is not None
+        for cmd in self._user_install_only_commands():
+            try:
+                _ = await self.http.upsert_global_command(self.application_id, cmd.to_dict(self.tree))  # pyright: ignore[reportArgumentType]
+                logging.info("Synced user-install command /%s globally", cmd.name)
+            except Exception as exc:
+                logging.exception("Failed to sync user-install command /%s", cmd.name)
+                await self.report_exception(category="startup:command_sync", affected=f"global:{cmd.name}", error=exc)
+
     async def _sync_app_commands_to_joined_guilds(self) -> None:
         """Copy global app commands into each joined guild for fast availability."""
+        await self._sync_user_install_commands()
         total_synced = 0
         for guild in self.guilds:
             try:
-                self.tree.copy_global_to(guild=guild)
+                self.copy_global_to_guild(guild)
                 synced = await self.tree.sync(guild=guild)
                 total_synced += len(synced)
                 logging.info(
@@ -669,8 +698,9 @@ async def status_command(interaction: discord.Interaction) -> None:
 async def sync(ctx: Context):
     """Sync slash commands to this server. (Owner only)"""
     assert ctx.guild is not None
-    bot.tree.copy_global_to(guild=ctx.guild)
+    bot.copy_global_to_guild(ctx.guild)
     synced = await bot.tree.sync(guild=ctx.guild)
+    await bot._sync_user_install_commands()  # pyright: ignore[reportPrivateUsage]
     await ctx.send(f"Synced {len(synced)} slash command(s) to this server.")
 
 @bot.command()
