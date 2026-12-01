@@ -356,6 +356,13 @@ class AdventCog(commands.Cog, name="Advent", description="The December owodvent 
         if result is None:
             return False
         name, file = result
+        await destination.send(
+            embed=self._reveal_embed(day, name, file), file=file, allowed_mentions=discord.AllowedMentions.none()
+        )
+        return True
+
+    @staticmethod
+    def _reveal_embed(day: int, name: str, file: discord.File) -> discord.Embed:
         # Same decor as the gift. Embed images always sit below the description,
         # so the bottom rows go in the footer to frame the picture.
         embed = discord.Embed(
@@ -368,8 +375,7 @@ class AdventCog(commands.Cog, name="Advent", description="The December owodvent 
         )
         embed.set_image(url=f"attachment://{file.filename}")
         embed.set_footer(text=REVEAL_FOOTER)
-        await destination.send(embed=embed, file=file, allowed_mentions=discord.AllowedMentions.none())
-        return True
+        return embed
 
     # ── posting ──────────────────────────────────────────────────────────────
 
@@ -628,3 +634,58 @@ class AdventCog(commands.Cog, name="Advent", description="The December owodvent 
             return
         message = await self._send_gift(channel, day, test=True)
         await ctx.send(f"test gift for day {day} is up: {message.jump_url}", ephemeral=True)
+
+    # ── /owo (user-installable, owner only) ──────────────────────────────────
+    # Global-only command: bot.py keeps it out of the per-guild copies and
+    # upserts it globally on startup. It can run in servers the bot isn't in,
+    # so it only ever answers through the interaction itself (no channel.send,
+    # no guild lookups). The image comes from the upload channel / disk cache.
+
+    async def _owo_day_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[int]]:
+        if not await self.bot.is_owner(interaction.user):
+            return []
+        days = sorted(d for d in await self._available_days() if 1 <= d <= 31)
+        cache = self._cache_meta()
+        choices = []
+        for d in days:
+            name = self._index[d][1] if d in self._index else cache.get(str(d), {}).get("name", "")
+            label = f"Day {d}: {name}" if name else f"Day {d}"
+            if current and current.lower() not in label.lower():
+                continue
+            choices.append(app_commands.Choice(name=label[:100], value=d))
+        return choices[:25]
+
+    @app_commands.command(name="owo", description="Show any owodvent calendar picture.")
+    @app_commands.allowed_installs(guilds=False, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.describe(day="Which day of December (blank = today)", private="Only show it to you")
+    @app_commands.autocomplete(day=_owo_day_autocomplete)
+    async def owo(
+        self,
+        interaction: discord.Interaction,
+        day: app_commands.Range[int, 1, 31] | None = None,
+        private: bool = False,
+    ) -> None:
+        if not await self.bot.is_owner(interaction.user):
+            await interaction.response.send_message("hehe this one's just for my owner", ephemeral=True)
+            return
+        if day is None:
+            now = _now()
+            day = now.day if now.month == 12 else 1
+
+        # Lookup + download can take a few seconds; defer so the token stays valid.
+        await interaction.response.defer(ephemeral=private, thinking=True)
+        result = await self._get_image(day)
+        if result is None:
+            await interaction.followup.send(
+                f"hmm i can't find the picture for day {day} rn 😔 the elves must've misplaced it",
+                ephemeral=private,
+            )
+            return
+        name, file = result
+        await interaction.followup.send(
+            embed=self._reveal_embed(day, name, file),
+            file=file,
+            ephemeral=private,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
