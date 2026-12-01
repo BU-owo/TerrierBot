@@ -61,6 +61,13 @@ CACHE_META_KEY = "advent_cache"
 # {str(message_id): user_id} for /adventpost test gifts. Kept apart from the
 # real per-day state so a test can never block or mark a real day.
 TEST_OPENED_KEY = "advent_test_opened"
+# {str(message_id): user_id} for /owodvent demo gifts. Never touches the real
+# per-day state or TEST_OPENED_KEY.
+DEMO_OPENED_KEY = "advent_demo_opened"
+# Only this user can run the user-installed /owodvent demo command.
+DEMO_USER_ID = 1274047585098793034
+# How long /owodvent waits on the image index before deferring.
+DEMO_QUICK_CHECK_SECONDS = 2.0
 
 # ── Gift look (tweak freely) ─────────────────────────────────────────────────
 # Mostly delicate unicode glyphs, with a few emoji as accents.
@@ -165,13 +172,51 @@ def _gift_view(day: int, *, test: bool = False) -> discord.ui.View:
     return view
 
 
+class AdventDemoGiftButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"advent:demo:(?P<day>\d{1,2})",
+):
+    """Persistent button for /owodvent demo gifts. Works where the bot isn't a
+    member, so everything goes through the interaction."""
+
+    def __init__(self, day: int):
+        self.day = day
+        super().__init__(
+            discord.ui.Button(
+                label="Click to Open Gift",
+                emoji="🎁",
+                style=discord.ButtonStyle.primary,
+                custom_id=f"advent:demo:{day}",
+            )
+        )
+
+    @classmethod
+    async def from_custom_id(
+        cls, interaction: discord.Interaction, item: discord.ui.Button, match: re.Match[str], /
+    ) -> AdventDemoGiftButton:
+        return cls(int(match["day"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        cog = interaction.client.get_cog("Advent")
+        if not isinstance(cog, AdventCog):
+            await interaction.response.send_message("the gift is stuck rn, try again in a sec", ephemeral=True)
+            return
+        await cog.handle_demo_open(interaction, self.day)
+
+
+def _demo_view(day: int) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(AdventDemoGiftButton(day))
+    return view
+
+
 async def setup(bot: TerrierBot):
-    bot.add_dynamic_items(AdventGiftButton)
+    bot.add_dynamic_items(AdventGiftButton, AdventDemoGiftButton)
     await bot.add_cog(AdventCog(bot))
 
 
 async def teardown(bot: TerrierBot):
-    bot.remove_dynamic_items(AdventGiftButton)
+    bot.remove_dynamic_items(AdventGiftButton, AdventDemoGiftButton)
 
 
 class AdventCog(commands.Cog, name="Advent", description="The December owodvent calendar."):
@@ -628,3 +673,105 @@ class AdventCog(commands.Cog, name="Advent", description="The December owodvent 
             return
         message = await self._send_gift(channel, day, test=True)
         await ctx.send(f"test gift for day {day} is up: {message.jump_url}", ephemeral=True)
+
+    # ── /owodvent (user-installed demo) ─────────────────────────────────────
+    # The bot may not be in the server this runs in, so this only ever uses the
+    # interaction (response / followup / edit). No channel or guild lookups.
+
+    async def _demo_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[int]]:
+        if interaction.user.id != DEMO_USER_ID:
+            return []
+        days = sorted(d for d in await self._available_days() if 1 <= d <= 31)
+        index = self._index
+        cache = self._cache_meta()
+        choices = []
+        for d in days:
+            name = index[d][1] if d in index else cache.get(str(d), {}).get("name", "")
+            label = f"Day {d}: {name}" if name else f"Day {d}"
+            if current and current.lower() not in label.lower():
+                continue
+            choices.append(app_commands.Choice(name=label[:100], value=d))
+        return choices[:25]
+
+    @app_commands.command(name="owodvent", description="Post an owodvent gift here (demo).")
+    @app_commands.allowed_installs(guilds=False, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.describe(day="Which day's gift (leave blank for today)")
+    @app_commands.autocomplete(day=_demo_autocomplete)
+    async def owodvent(self, interaction: discord.Interaction, day: app_commands.Range[int, 1, 31] | None = None) -> None:
+        if interaction.user.id != DEMO_USER_ID:
+            await interaction.response.send_message("this one's not for you, sorry! 🎄", ephemeral=True)
+            return
+        if day is None:
+            now = _now()
+            day = now.day if now.month == 12 else 1
+
+        missing = f"no picture for day {day} yet, so no gift 😔 the elves are still wrapping it"
+        # The index is usually warm (autocomplete fills it), so try to answer
+        # with the gift as the command's own reply. If the scan is slow, defer
+        # ephemerally and post the gift as a public followup instead.
+        lookup = asyncio.ensure_future(self._available_days())
+        try:
+            days = await asyncio.wait_for(asyncio.shield(lookup), timeout=DEMO_QUICK_CHECK_SECONDS)
+        except asyncio.TimeoutError:
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            days = await lookup
+            if day not in days:
+                await interaction.edit_original_response(content=missing)
+                return
+            await interaction.edit_original_response(content=f"day {day} gift is up ✨")
+            await interaction.followup.send(
+                embed=_gift_embed(day), view=_demo_view(day), allowed_mentions=discord.AllowedMentions.none()
+            )
+            return
+
+        if day not in days:
+            await interaction.response.send_message(missing, ephemeral=True)
+            return
+        await interaction.response.send_message(
+            embed=_gift_embed(day), view=_demo_view(day), allowed_mentions=discord.AllowedMentions.none()
+        )
+
+    async def handle_demo_open(self, interaction: discord.Interaction, day: int) -> None:
+        await interaction.response.defer()
+        message = interaction.message
+        if message is None:
+            return
+
+        async with self._lock(f"advent_demo_{message.id}"):
+            with shelve.open(SHELVE_FILE) as sh:
+                opened = dict(sh.get(DEMO_OPENED_KEY, {}))
+                already = str(message.id) in opened
+                if not already:
+                    opened[str(message.id)] = interaction.user.id
+                    sh[DEMO_OPENED_KEY] = opened
+
+        if already:
+            await interaction.followup.send("someone already opened this one!", ephemeral=True)
+            return
+
+        try:
+            await interaction.edit_original_response(
+                embed=_gift_embed(day, opened_by=interaction.user.display_name),
+                view=None,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException:
+            logging.exception("adventCog: couldn't edit opened demo gift for day %d", day)
+
+        try:
+            result = await self._get_image(day)
+            if result is None:
+                await interaction.followup.send(
+                    f"uh oh, the elves lost the picture for day {day} 😭",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                return
+            name, file = result
+            await interaction.followup.send(
+                f"Day {day}: {discord.utils.escape_markdown(name)}",
+                file=file,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException as exc:
+            await self.bot.report_exception(category="advent", affected=f"demo_reveal:day{day}", error=exc)
