@@ -85,25 +85,6 @@ def _get_git_commit_hash() -> str:
 
 type Context = commands.Context[TerrierBot]
 
-
-def _user_install_commands(tree: app_commands.CommandTree) -> list[app_commands.Command | app_commands.Group]:  # pyright: ignore[reportMissingTypeArgument]
-    """Global commands that can be installed to a user's account."""
-    return [
-        cmd for cmd in tree.get_commands()
-        if isinstance(cmd, (app_commands.Command, app_commands.Group))
-        and cmd.allowed_installs is not None
-        and cmd.allowed_installs.user
-    ]
-
-
-def _copy_global_commands_to_guild(tree: app_commands.CommandTree, guild: discord.abc.Snowflake) -> None:  # pyright: ignore[reportMissingTypeArgument]
-    """copy_global_to, minus user-installable commands: those are global-only
-    (see TerrierBot._sync_user_install_commands), so a guild copy would just
-    show up twice in the server."""
-    tree.copy_global_to(guild=guild)
-    for cmd in _user_install_commands(tree):
-        tree.remove_command(cmd.name, guild=guild)
-
 class TerrierBot(commands.Bot):
 
     def __init__(self, command_prefix : Callable[[TerrierBot, discord.Message], list[str]], **options : Any) -> None: # pyright: ignore[reportAny, reportExplicitAny]
@@ -367,7 +348,7 @@ class TerrierBot(commands.Bot):
         total_synced = 0
         for guild in self.guilds:
             try:
-                _copy_global_commands_to_guild(self.tree, guild)
+                self.tree.copy_global_to(guild=guild)
                 synced = await self.tree.sync(guild=guild)
                 total_synced += len(synced)
                 logging.info(
@@ -389,26 +370,6 @@ class TerrierBot(commands.Bot):
                 )
 
         logging.info("Startup app command sync complete across %d guild(s), %d command(s) synced.", len(self.guilds), total_synced)
-        await self._sync_user_install_commands()
-
-    async def _sync_user_install_commands(self) -> None:
-        """User-installable commands (e.g. /owo) only work as *global* commands.
-        Everything else stays guild-synced only, so these are upserted one at a
-        time instead of a full global tree.sync(), which would publish every
-        command globally and show duplicates in each server."""
-        if self.application_id is None:
-            return
-        for cmd in _user_install_commands(self.tree):
-            try:
-                await self.http.upsert_global_command(self.application_id, cmd.to_dict(self.tree))  # pyright: ignore[reportArgumentType]
-                logging.info("Synced user-installable command /%s globally", cmd.name)
-            except Exception as exc:
-                logging.exception("Failed to sync user-installable command /%s globally", cmd.name)
-                await self.report_exception(
-                    category="startup:command_sync",
-                    affected=f"global:{cmd.name}",
-                    error=exc,
-                )
 
     async def on_ready(self):
         # We know this to be true and this satisfies the type checker
@@ -708,7 +669,7 @@ async def status_command(interaction: discord.Interaction) -> None:
 async def sync(ctx: Context):
     """Sync slash commands to this server. (Owner only)"""
     assert ctx.guild is not None
-    _copy_global_commands_to_guild(bot.tree, ctx.guild)
+    bot.tree.copy_global_to(guild=ctx.guild)
     synced = await bot.tree.sync(guild=ctx.guild)
     await ctx.send(f"Synced {len(synced)} slash command(s) to this server.")
 
