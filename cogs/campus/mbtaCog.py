@@ -13,6 +13,8 @@ from discord.ext import commands
 
 from bot import Context, TerrierBot
 
+from ..logging.logConfig import MAIN_GUILD_ID
+
 EASTERN = ZoneInfo("America/New_York")
 
 MBTA_PREDICTIONS_URL = "https://api-v3.mbta.com/predictions"
@@ -33,7 +35,7 @@ PRIDE_TRAIN_CAR_NUMBER = "3706"
 BURGER_TRAIN_CAR_NUMBERS: tuple[str, ...] = ("3804", "3855")
 # The Guinness-liveried Green Line car.
 GUINNESS_TRAIN_CAR_NUMBER = "3712"
-# Pinged whenever the Pride car and a Burger car are coupled together.
+# Pinged (in Terrier Hub only) when the Pride car and a Burger car are coupled.
 GAY_BURGER_PING_USER_ID = 394170411660607511
 GREEN_LINE_ROUTE_IDS: tuple[str, ...] = ("Green-B", "Green-C", "Green-D", "Green-E")
 
@@ -824,11 +826,22 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
         burger_cars: list[str],
         other_burgers: list[tuple[str, PrideTrainStatus]],
     ) -> None:
-        # Explicit allowed_mentions: the bot's guarded send strips all
-        # mentions in restricted guilds unless the caller passes its own.
+        embed = self._build_gay_burger_embed(status, burger_cars, other_burgers)
+
+        # Only ping in Terrier Hub. ctx.guild can be None for a user-installed
+        # slash command, so read the interaction's guild_id first.
+        if ctx.interaction is not None:
+            guild_id = ctx.interaction.guild_id
+        else:
+            guild_id = ctx.guild.id if ctx.guild is not None else None
+        if guild_id != MAIN_GUILD_ID:
+            await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            return
+
+        # Explicit allowed_mentions so only this one user can be pinged.
         await ctx.send(
             f"<@{GAY_BURGER_PING_USER_ID}>",
-            embed=self._build_gay_burger_embed(status, burger_cars, other_burgers),
+            embed=embed,
             allowed_mentions=discord.AllowedMentions(
                 everyone=False, roles=False, users=[discord.Object(id=GAY_BURGER_PING_USER_ID)]
             ),
