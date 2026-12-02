@@ -40,6 +40,7 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
                 "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
                 "🌈 `=mbtgay` / `/mbtgay` — track down the MBTA Pride Train\n"
                 "🍔 `=mburgta` / `/mburgta` — track down the MBTA Burger Train\n"
+                "🍺 `=mbeerta` / `/mbeerta` — track down the MBTA Guinness Train\n"
                 "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
                 "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers"
             ),
