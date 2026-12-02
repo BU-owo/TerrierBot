@@ -65,7 +65,7 @@ PROTECTED_GUILD_IDS: frozenset[int] = frozenset({MAIN_GUILD_ID, APPEALS_GUILD_ID
 
 # Root command names (prefix and slash forms) allowed outside PROTECTED_GUILD_IDS.
 EXTERNAL_ALLOWED_COMMANDS: frozenset[str] = frozenset({
-    "mbta", "mbtgay", "mburgta", "weather", "uwu", "bean",
+    "mbta", "mbtgay", "mburgta", "mbeerta", "weather", "uwu", "bean",
     "advent", "reminder", "reminderview", "remindercancel",
 })
 

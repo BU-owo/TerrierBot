@@ -31,6 +31,8 @@ PRIDE_TRAIN_CAR_NUMBER = "3706"
 # Both of these cars wear the burger livery. When both are out at once it's a
 # Double Cheeseburger.
 BURGER_TRAIN_CAR_NUMBERS: tuple[str, ...] = ("3804", "3855")
+# The Guinness-liveried Green Line car.
+GUINNESS_TRAIN_CAR_NUMBER = "3712"
 GREEN_LINE_ROUTE_IDS: tuple[str, ...] = ("Green-B", "Green-C", "Green-D", "Green-E")
 
 # MBTA direction_id convention for the Green Line (all branches share it):
@@ -912,4 +914,30 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
             color=discord.Color.from_rgb(205, 133, 63),
         )
         embed.set_footer(text="Source: MBTA v3 API 🍔")
+        await ctx.send(embed=embed)
+
+    @commands.hybrid_command(
+        name="mbeerta",
+        description="Track the MBTA Guinness Train (Green Line car #3712), if it's out today.",
+    )
+    async def mbeerta(self, ctx: Context) -> None:
+        # Defer immediately: the MBTA API call can outrun Discord's 3s ack window.
+        await ctx.defer()
+
+        status = await self._fetch_pride_train_vehicle(GUINNESS_TRAIN_CAR_NUMBER)
+        if status is None:
+            await ctx.send("🍺🚱 No sign of the Guinness Train right now.... MBTA gone sober? 🚱🍺")
+            return
+
+        branch = LINE_DISPLAY_NAME.get(status.route_id, "the Green Line")
+        arrow = "➡️" if status.direction_id == DIR_EASTBOUND else "⬅️"
+        embed = discord.Embed(
+            title="🍺🍻 Guinness Train Tracker 🍻🍺",
+            description=(
+                f"🍻 Car #{GUINNESS_TRAIN_CAR_NUMBER} is out riding the **{branch}**! 🍻\n\n"
+                f"🍺 {_pride_status_phrase(status)} — {arrow} {_direction_label(status.direction_id)} 🍺"
+            ),
+            color=discord.Color.from_rgb(26, 18, 11),
+        )
+        embed.set_footer(text="Source: MBTA v3 API 🍺 Please ride responsibly 🍻")
         await ctx.send(embed=embed)
