@@ -42,7 +42,7 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
                 "🍔 `=mburgta` / `/mburgta` — track down the MBTA Burger Train\n"
                 "🍺 `=mbeerta` / `/mbeerta` — track down the MBTA Guinness Train\n"
                 "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
-                "🍽️ `=dining` / `/dining` `<hall> [meal] [day]` — a dining hall's menu (marciano, warren, west, fenway)\n"
+                "🍽️ `=dining` / `/dining` `<hall> [meal] [day] [diet]` — a dining hall's menu (marciano, warren, west, fenway); diet = vegan, vegetarian, gluten-free or halal\n"
                 "🕒 `=dininghours` / `/dininghours` `<hall>` — a dining hall's hours for the week\n"
                 "🟢 `=diningopen` / `/diningopen` `[area]` — which BU dining spots are open right now\n"
                 "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers"
