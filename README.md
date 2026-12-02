@@ -112,9 +112,9 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=mbeerta` / `/mbeerta` | Track the MBTA Guinness Train (Green Line car #3712), if it's currently running |
 | `=weather` / `/weather` | Show current conditions and today's forecast for BU campus (°F/°C), from the National Weather Service |
 | `=emergency` / `/emergency` | Show BU emergency contact numbers |
-| `=dining` / `/dining` `<hall> [meal] [today\|tomorrow]` | Show a dining hall's menu (`marciano`, `warren`, `west`, `fenway`) with dietary tags and calories; buttons to switch meal/day and show allergens. Fenway links to Sodexo's site |
-| `=dininghours` / `/dininghours` `<hall>` | Show a dining hall's posted hours for the next 7 days (`marciano`, `warren`, `west`) |
-| `=diningopen` / `/diningopen` `[area]` | Show which BU dining locations are open right now, grouped by area (`Central`, `East`, `West`, `Fenway`) |
+| `=dining` / `/dining` `<hall> [meal] [today\|tomorrow] [diet]` | Show a dining hall's menu (`marciano`, `warren`, `west`, `fenway`) as compact per-station highlights (condiments hidden, build-your-own stations on one line). Pick a station to see everything it has, or toggle Details (tags, calories, allergens) / allergens; switch meal or day. `diet` = `vegan`, `vegetarian`, `gluten-free` or `halal` shows only those items. Fenway links to Sodexo's site |
+| `=dininghours` / `/dininghours` `<hall>` | Show a dining hall's posted hours for the next 7 days (`marciano`, `warren`, `west`), with days that share a schedule grouped together |
+| `=diningopen` / `/diningopen` `[area]` | Show what's open right now: the dining halls first, then everything else grouped by closing time. Filter by area (`Central`, `East`, `West`, `Fenway`) with the argument or the dropdown |
 
 ### Community and fun
 
@@ -201,7 +201,7 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 - Owner-only maintenance commands are available for bot upkeep and debugging.
 - The bot stores small pieces of state in `terrierbot.shelve` and reads the token from `token.txt` or `DISCORD_TOKEN` when it starts.
 - The birthday role is assigned and removed automatically once a day, based on the current date in America/New_York — `/birthday export` and `/birthday override` require the mod role.
-- Dining data is scraped from bu.edu/dining and cached in memory (30 min for hall pages/menus, 15 min for Open Now); if bu.edu is down the bot serves the last good copy marked "(stale)". Marciano, Warren and West use their date-specific posted hours; other locations use the Open Now page's typical hours. Fenway's menu is on Sodexo's site, which disallows automated access, so `/dining fenway` only links to it. Tests: `python -m pytest tests/test_dining.py`.
+- Dining data is scraped from bu.edu/dining and cached in memory (30 min for hall pages/menus, 15 min for Open Now). A background task refreshes Open Now and the hall pages every 15 minutes, expired copies (up to 6h old) are served instantly while a refresh runs in the background, and if bu.edu is down the bot keeps serving the last good copy marked "(stale)". To tune which condiments/toppings the compact menu hides, edit `EXTRAS_RE` in `cogs/campus/diningCog.py`; `/diningopen` display names live in `SHORT_NAMES` there. Marciano, Warren and West use their date-specific posted hours; other locations use the Open Now page's typical hours. Fenway's menu is on Sodexo's site, which disallows automated access, so `/dining fenway` only links to it. Tests: `python -m pytest tests/test_dining.py`.
 - Class chat detection has no command — it watches messages for BU class codes, points to that class's thread in the class-chats forum channel if one exists, and auto-creates one (with a tag, when a matching one exists) once a code is mentioned 3+ times in 30 days. Reminders for the same code/channel are throttled to once per 24h.
 
 ## Troubleshooting
