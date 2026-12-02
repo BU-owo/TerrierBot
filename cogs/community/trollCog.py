@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from ..logging.logConfig import MOD_ROLE_ID
+from ..logging.logConfig import MOD_ROLE_ID, external_mentions
 
 TROLL_ROLE_ID = 1529519978976379061
 OBLIVION_USER_ID = 759754154905960499
@@ -196,6 +196,8 @@ class TrollCog(commands.Cog):
         content: str,
         reference: discord.MessageReference | discord.Message | None = None,
     ) -> None:
+        # Outside the protected guilds nothing in a repost may ping anyone.
+        mentions = external_mentions(getattr(getattr(channel, "guild", None), "id", None), _NO_MASS_PINGS)
         length_error = _length_error(content)
         if length_error is not None:
             # Backstop for any caller that didn't already check — the two
@@ -203,7 +205,7 @@ class TrollCog(commands.Cog):
             # earlier so they can skip deleting/consuming the original
             # message instead of reaching this branch.
             try:
-                await channel.send(length_error, reference=reference)
+                await channel.send(length_error, reference=reference, allowed_mentions=mentions)
             except (discord.Forbidden, discord.HTTPException):
                 pass
             return
@@ -225,7 +227,7 @@ class TrollCog(commands.Cog):
                 username=member.display_name,
                 avatar_url=member.display_avatar.url,
                 thread=thread_kwarg,
-                allowed_mentions=_NO_MASS_PINGS,
+                allowed_mentions=mentions,
             )
             if reference is not None:
                 webhook_kwargs["reference"] = reference
@@ -256,14 +258,14 @@ class TrollCog(commands.Cog):
         fallback_text = f"**{member.display_name} says:** {content}"
         try:
             if reference is not None:
-                await channel.send(fallback_text, reference=reference, allowed_mentions=_NO_MASS_PINGS)
+                await channel.send(fallback_text, reference=reference, allowed_mentions=mentions)
             else:
-                await channel.send(fallback_text, allowed_mentions=_NO_MASS_PINGS)
+                await channel.send(fallback_text, allowed_mentions=mentions)
         except discord.Forbidden:
             pass
         except discord.HTTPException:
             try:
-                await channel.send(fallback_text, allowed_mentions=_NO_MASS_PINGS)
+                await channel.send(fallback_text, allowed_mentions=mentions)
             except discord.Forbidden:
                 pass
 

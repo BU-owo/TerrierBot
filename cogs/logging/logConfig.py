@@ -50,6 +50,62 @@ JUNIOR_MOD_ROLE_ID = 1550898521144827924
 # guild only — guild-scoped listeners must guard on this ID so activity
 # from the appeals server doesn't get logged into Terrier Hub's channels.
 MAIN_GUILD_ID = 1396541818245484665
+APPEALS_GUILD_ID = 1541626494122598491
+
+
+# ── Guild lockdown ───────────────────────────────────────────────────────────
+# TerrierBot is fully featured ONLY in these guilds. Everywhere else (any other
+# server it gets added to) it fails closed: only EXTERNAL_ALLOWED_COMMANDS run,
+# no cog listener sees the guild's events, no other components/modals work, and
+# background tasks don't touch it. DMs are not a guild and are unaffected.
+# Enforcement lives in bot.py (dispatch, process_commands, the command tree's
+# interaction_check, and the INTERACTION_CREATE guard); nothing per-cog is
+# needed for a new cog to be blocked outside these guilds.
+PROTECTED_GUILD_IDS: frozenset[int] = frozenset({MAIN_GUILD_ID, APPEALS_GUILD_ID})
+
+# Root command names (prefix and slash forms) allowed outside PROTECTED_GUILD_IDS.
+EXTERNAL_ALLOWED_COMMANDS: frozenset[str] = frozenset({
+    "mbta", "mbtgay", "mburgta", "weather", "uwu", "bean",
+    "advent", "reminder", "reminderview", "remindercancel",
+})
+
+# Exempt from the guard entirely: the owner-only, user-install /owodvent demo,
+# which runs in servers the bot may not even be in.
+GUARD_EXEMPT_APP_COMMANDS: frozenset[str] = frozenset({"owodvent"})
+
+# custom_id prefixes of components/modals that still work outside protected
+# guilds: the /owodvent demo gift button, and the /remindercancel picker.
+EXTERNAL_ALLOWED_COMPONENT_PREFIXES: tuple[str, ...] = ("advent:demo:", "reminder:cancel:")
+
+EXTERNAL_BLOCK_MESSAGE = "Sorry, this command is for Terrier Hub uses only!"
+EXTERNAL_COMMAND_COOLDOWN_SECONDS = 5.0  # per user, per allowed command
+EXTERNAL_BLOCK_NOTICE_COOLDOWN_SECONDS = 30.0  # per user, for prefix block replies
+
+
+def is_restricted_guild(guild_id: int | None) -> bool:
+    """True for a guild outside PROTECTED_GUILD_IDS. None (a DM, or no guild
+    at all) is never restricted."""
+    return guild_id is not None and guild_id not in PROTECTED_GUILD_IDS
+
+
+def external_command_allowed(guild_id: int | None, root_name: str) -> bool:
+    """Whether a command (by root name) may run in this guild."""
+    if not is_restricted_guild(guild_id):
+        return True
+    return root_name in EXTERNAL_ALLOWED_COMMANDS or root_name in GUARD_EXEMPT_APP_COMMANDS
+
+
+def external_component_allowed(guild_id: int | None, custom_id: str) -> bool:
+    """Whether a component/modal interaction (by custom_id) may run here."""
+    if not is_restricted_guild(guild_id):
+        return True
+    return custom_id.startswith(EXTERNAL_ALLOWED_COMPONENT_PREFIXES)
+
+
+def external_mentions(guild_id: int | None, default: discord.AllowedMentions | None = None) -> discord.AllowedMentions | None:
+    """AllowedMentions.none() outside protected guilds, else `default`
+    (None = keep the bot-wide default, i.e. today's behavior)."""
+    return discord.AllowedMentions.none() if is_restricted_guild(guild_id) else default
 
 
 class LogColors:

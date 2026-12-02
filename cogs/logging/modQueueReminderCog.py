@@ -7,7 +7,7 @@ import discord
 from discord.ext import commands, tasks
 
 from bot import TerrierBot
-from .logConfig import MOD_ROLE_ID, get_stale_queue_items
+from .logConfig import MOD_ROLE_ID, get_stale_queue_items, is_restricted_guild
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ class ModQueueReminderCog(
     async def check_stale_items(self) -> None:
         for message_id, channel_id in get_stale_queue_items(int(time.time())):
             channel = self.bot.get_channel(channel_id)
-            if not isinstance(channel, discord.TextChannel):
+            if not isinstance(channel, discord.TextChannel) or is_restricted_guild(channel.guild.id):
                 continue
             try:
                 message = await channel.fetch_message(message_id)

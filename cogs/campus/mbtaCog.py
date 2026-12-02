@@ -809,7 +809,7 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
     async def mbta_slash(self, interaction: discord.Interaction, station: str | None = None):
         if station is None or not station.strip():
             embed = await self._build_mbta_embed()
-            await interaction.response.send_message(embed=embed)
+            await interaction.response.send_message(embed=embed, allowed_mentions=discord.AllowedMentions.none())
             return
 
         match = self._find_station(station)
@@ -817,6 +817,7 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
             await interaction.response.send_message(
                 f"Couldn't find a Green Line station matching **{station.strip()}**.",
                 ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
             return
         if isinstance(match, list):
@@ -824,11 +825,12 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
             await interaction.response.send_message(
                 f"A few stations match **{station.strip()}** — did you mean: {suggestions}?",
                 ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
             return
 
         embed = await self._build_station_embed(match)
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     @mbta_slash.autocomplete("station")
     async def mbta_station_autocomplete(

@@ -368,7 +368,7 @@ class WeatherCog(commands.Cog, name="Weather", description="BU campus weather vi
         # ephemeral — this is meant to be visible to everyone in the channel.
         await interaction.response.defer()
         embed = await self._build_weather_embed("Here's today's forecast for campus:")
-        await interaction.followup.send(embed=embed)
+        await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     @tasks.loop(time=time(9, 0, tzinfo=EASTERN))
     async def daily_weather(self) -> None:

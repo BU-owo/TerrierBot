@@ -20,6 +20,7 @@ from ..logging.logConfig import (
     MOD_ROLE_ID,
     format_duration,
     get_log_channel,
+    is_restricted_guild,
     suppress_mod_log,
     user_line,
 )
@@ -197,6 +198,8 @@ class BanCog(
         for key, record in list(self.tempbans.items()):
             if record["unban_at"] > now_ts:
                 continue
+            if is_restricted_guild(record["guild_id"]):
+                continue  # guild lockdown: never act on a non-protected guild
 
             guild = self.bot.get_guild(record["guild_id"])
             if guild is None:

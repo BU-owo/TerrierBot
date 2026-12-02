@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from bot import TerrierBot
-from ..logging.logConfig import LogChannels, LogColors, MAIN_GUILD_ID, MOD_ROLE_ID, get_log_channel, user_line
+from ..logging.logConfig import LogChannels, LogColors, MAIN_GUILD_ID, MOD_ROLE_ID, get_log_channel, is_restricted_guild, user_line
 
 # Same "mod-work" category modTrackerCog tracks message activity against —
 # a locked-in mod can still talk freely in here (case queues, mod chat,
@@ -232,7 +232,10 @@ class ModLockinCog(
     @tasks.loop(seconds=30)
     async def check_lockins(self):
         now = time.time()
-        expired_ids = [uid for uid, entry in self.lockins.items() if entry["end_timestamp"] <= now]
+        expired_ids = [
+            uid for uid, entry in self.lockins.items()
+            if entry["end_timestamp"] <= now and not is_restricted_guild(entry.get("guild_id"))
+        ]
         if not expired_ids:
             return
 

@@ -8,7 +8,7 @@ import shelve
 import time
 from typing import Any
 
-from ..logging.logConfig import LogChannels, LogColors, MAIN_GUILD_ID, MOD_ROLE_ID, get_log_channel, suppress_role_log, user_line
+from ..logging.logConfig import LogChannels, LogColors, MAIN_GUILD_ID, MOD_ROLE_ID, get_log_channel, is_restricted_guild, suppress_role_log, user_line
 
 LOCKIN_ROLE_ID = 1410344839718895716
 LOCKIN_ANNOUNCE_CHANNEL_ID = 1410345159186714796
@@ -182,7 +182,7 @@ class LockinCog(commands.Cog):
         now = time.time()
         expired_ids = [
             user_id for user_id, entry in self.lockins.items()
-            if entry["end_timestamp"] <= now
+            if entry["end_timestamp"] <= now and not is_restricted_guild(entry.get("guild_id"))
         ]
 
         for user_id in expired_ids:

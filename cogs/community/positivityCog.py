@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from bot import Context, TerrierBot
+from ..logging.logConfig import is_restricted_guild
 
 ET = ZoneInfo("America/New_York")
 
@@ -63,6 +64,8 @@ class PositivityCog(commands.Cog, name="Positivity", description="Positivity Tue
     def _auto_enable_all(self):
         """Enable all opted-in guilds that haven't manually disabled this week."""
         for guild_id, opted in self.opted_in_by_guild.items():
+            if is_restricted_guild(guild_id):
+                continue
             if opted and not self.manually_disabled_by_guild.get(guild_id, False):
                 self.enabled_by_guild[guild_id] = True
                 self.count_by_guild[guild_id] = 0

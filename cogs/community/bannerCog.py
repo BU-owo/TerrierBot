@@ -6,6 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 from bot import TerrierBot, Context
+from ..logging.logConfig import is_restricted_guild
 
 BANNER_CHANNELS = [1402962052812898404, 1403922809012355172]
 SHELVE_KEY = "banner_last_sent"
@@ -57,7 +58,7 @@ class BannerCog(commands.Cog, name="Banner"):
 
         channel_id = random.choice(BANNER_CHANNELS)
         channel = self.bot.get_channel(channel_id)
-        if isinstance(channel, discord.TextChannel):
+        if isinstance(channel, discord.TextChannel) and not is_restricted_guild(channel.guild.id):
             await channel.send(BANNER_MESSAGE)
             with shelve.open(SHELVE_PATH) as sh:
                 sh[SHELVE_KEY] = now.timestamp()

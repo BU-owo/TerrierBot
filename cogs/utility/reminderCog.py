@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shelve
 import time
@@ -11,6 +12,7 @@ import discord
 from discord.ext import commands, tasks
 
 from bot import Context, TerrierBot
+from ..logging.logConfig import is_restricted_guild
 
 log = logging.getLogger(__name__)
 
@@ -167,6 +169,24 @@ class ReminderCog(commands.Cog, name="Reminder", description="Set reminders that
         with shelve.open(SHELVE_FILE) as sh:
             sh[SHELVE_KEY] = self.reminders
 
+    def _reminder_guild_id(self, reminder: dict) -> int | None:
+        if "guild_id" in reminder:
+            return reminder["guild_id"]
+        # Reminders saved before guild_id was stored: resolve via the channel.
+        channel = self.bot.get_channel(reminder["channel_id"])
+        guild = getattr(channel, "guild", None)
+        return guild.id if guild is not None else None
+
+    def _listable(self, ctx: Context) -> list[dict]:
+        """The invoking user's reminders, soonest first. In a server outside
+        Terrier Hub, only the ones set in that server, so reminder text and
+        channels from elsewhere never show up there."""
+        mine = [r for r in self.reminders if r["user_id"] == ctx.author.id]
+        guild_id = ctx.guild.id if ctx.guild is not None else None
+        if is_restricted_guild(guild_id):
+            mine = [r for r in mine if self._reminder_guild_id(r) == guild_id]
+        return sorted(mine, key=lambda r: r["due"])
+
     # ---------- background task ----------
 
     @tasks.loop(seconds=15)
@@ -261,6 +281,7 @@ class ReminderCog(commands.Cog, name="Reminder", description="Set reminders that
             "id": reminder_id,
             "user_id": ctx.author.id,
             "channel_id": ctx.channel.id,
+            "guild_id": ctx.guild.id if ctx.guild is not None else None,
             "message": message,
             "due": due_ts,
             "created": int(time.time()),
@@ -276,7 +297,7 @@ class ReminderCog(commands.Cog, name="Reminder", description="Set reminders that
     @commands.hybrid_command(name="reminderview", description="View your upcoming reminders.")
     async def reminderview(self, ctx: Context) -> None:
         """View your upcoming reminders (only you can see the list)."""
-        mine = sorted((r for r in self.reminders if r["user_id"] == ctx.author.id), key=lambda r: r["due"])
+        mine = self._listable(ctx)
         if not mine:
             await ctx.send(
                 "You have no upcoming reminders. Set one with `/reminder`.\n\n" + WHEN_HELP,
@@ -300,7 +321,7 @@ class ReminderCog(commands.Cog, name="Reminder", description="Set reminders that
     @commands.hybrid_command(name="remindercancel", description="Pick one of your reminders to cancel.")
     async def remindercancel(self, ctx: Context) -> None:
         """Pick one of your upcoming reminders from a dropdown to cancel it."""
-        mine = sorted((r for r in self.reminders if r["user_id"] == ctx.author.id), key=lambda r: r["due"])
+        mine = self._listable(ctx)
         if not mine:
             await ctx.send("You have no upcoming reminders to cancel.", ephemeral=True)
             return
@@ -315,7 +336,13 @@ class CancelSelect(discord.ui.Select):
             when = datetime.fromtimestamp(r["due"], EASTERN).strftime("%b %d, %I:%M %p %Z").replace(" 0", " ")
             text = r["message"] if len(r["message"]) <= 80 else r["message"][:77] + "..."
             options.append(discord.SelectOption(label=text, description=when, value=str(r["id"])))
-        super().__init__(placeholder="Choose a reminder to cancel", options=options)
+        # "reminder:cancel:" prefix is allowlisted by the guild lockdown
+        # (EXTERNAL_ALLOWED_COMPONENT_PREFIXES in logConfig.py).
+        super().__init__(
+            placeholder="Choose a reminder to cancel",
+            options=options,
+            custom_id=f"reminder:cancel:{os.urandom(8).hex()}",
+        )
 
     async def callback(self, interaction: discord.Interaction) -> None:
         rid = int(self.values[0])

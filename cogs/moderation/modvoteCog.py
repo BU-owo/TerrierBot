@@ -9,7 +9,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from ..logging.logConfig import LogChannels
+from ..logging.logConfig import LogChannels, is_restricted_guild
 from cogs.logging.logConfig import MOD_ROLE_ID
 
 log = logging.getLogger(__name__)
@@ -282,7 +282,7 @@ class ModVoteCog(commands.Cog, name="ModVote", description="Anonymous mod votes 
         now = int(time.time())
         expired = [
             vote_id for vote_id, vote in self.data["votes"].items()
-            if not vote["closed"] and vote["close_ts"] <= now
+            if not vote["closed"] and vote["close_ts"] <= now and not is_restricted_guild(vote.get("guild_id"))
         ]
         for vote_id in expired:
             # One bad vote must not stop the others (or the loop itself) from closing.
