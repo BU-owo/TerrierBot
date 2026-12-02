@@ -6,6 +6,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from bot import Context, TerrierBot
+from ..logging.logConfig import is_restricted_guild
 
 BEAN_EMOJI_ID = 1551694453121753209
 FALLBACK_EMOJI = "🫘"  # used if the bot can't see the custom emoji
@@ -80,9 +81,12 @@ class BeanCog(
         embed.set_image(url=f"attachment://{BEAN_IMAGE_PATH.name}")
         embed.set_footer(text="JOKE.")
 
+        # Joke only: this sends a message and bumps a counter, nothing else.
+        # Outside the protected guilds only the target gets pinged.
+        pinged = [member] if is_restricted_guild(ctx.guild.id) else [member, ctx.author]
         await ctx.send(
             f"{self.emoji} {member.mention} has been beaned by {ctx.author.mention}!",
             embed=embed,
             file=discord.File(BEAN_IMAGE_PATH),
-            allowed_mentions=discord.AllowedMentions(users=[member, ctx.author], roles=False, everyone=False),
+            allowed_mentions=discord.AllowedMentions(users=pinged, roles=False, everyone=False, replied_user=False),
         )

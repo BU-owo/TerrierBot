@@ -16,11 +16,24 @@ import logging
 import asyncio
 import aiohttp
 import shelve
+import math
+import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
-from cogs.logging.logConfig import LogChannels, MOD_ROLE_ID
+from cogs.logging.logConfig import (
+    LogChannels,
+    MOD_ROLE_ID,
+    EXTERNAL_ALLOWED_COMMANDS,
+    EXTERNAL_BLOCK_MESSAGE,
+    EXTERNAL_BLOCK_NOTICE_COOLDOWN_SECONDS,
+    EXTERNAL_COMMAND_COOLDOWN_SECONDS,
+    GUARD_EXEMPT_APP_COMMANDS,
+    external_command_allowed,
+    external_component_allowed,
+    is_restricted_guild,
+)
 from cogs.community.trollCog import owo_ify
 
 # Commands whose errors get uwu-ified instead of shown straight — matches
@@ -85,10 +98,165 @@ def _get_git_commit_hash() -> str:
 
 type Context = commands.Context[TerrierBot]
 
+
+#============================================
+#Guild lockdown
+#============================================
+# Outside PROTECTED_GUILD_IDS (logConfig.py) TerrierBot fails closed. The
+# chokepoints, all in this file:
+#   - TerrierBot.dispatch: cog listeners never see events from those guilds
+#     (core handlers below still run, so allowlisted prefix commands work).
+#   - TerrierBot.process_commands + the global check: prefix commands.
+#   - GuardedCommandTree.interaction_check: slash/hybrid/context menus.
+#   - TerrierBot._guard_interaction_create: buttons, selects, modals.
+#   - TerrierBot.prepare_guild_commands: what gets synced to each guild.
+#   - GuardedContext.send: no pings from allowlisted command output.
+
+class ExternalGuildBlocked(commands.CheckFailure):
+    """A non-allowlisted command was invoked outside the protected guilds."""
+
+
+# Events with no guild in their arguments that cog listeners may still get.
+# Any other event whose guild can't be worked out is fail-closed: TerrierBot's
+# own handlers run, cog listeners don't (and a warning is logged once).
+GLOBAL_EVENTS: frozenset[str] = frozenset({
+    "ready", "connect", "disconnect", "resumed",
+    "shard_connect", "shard_disconnect", "shard_ready", "shard_resumed",
+    "user_update",
+})
+
+_UNKNOWN_GUILD = object()
+
+
+def _guild_of(obj: object, depth: int = 0) -> object:
+    """An event argument's guild id (int), None if it's explicitly not in a
+    guild (a DM), or _UNKNOWN_GUILD if it carries no guild information."""
+    if obj is None or depth > 2:
+        return _UNKNOWN_GUILD
+    try:
+        if isinstance(obj, discord.Guild):
+            return obj.id
+        if isinstance(obj, discord.abc.PrivateChannel):  # DMChannel, GroupChannel
+            return None
+        if isinstance(obj, commands.Context):
+            if obj.interaction is not None:
+                return obj.interaction.guild_id
+            return _guild_of(obj.message, depth + 1)
+        guild_id = getattr(obj, "guild_id", _UNKNOWN_GUILD)  # raw payloads, Interaction, AutoModAction
+        if guild_id is None or isinstance(guild_id, int):
+            return guild_id
+        guild = getattr(obj, "guild", _UNKNOWN_GUILD)  # Message, Member, Role, channels, Invite, ...
+        if guild is None:
+            return None
+        if guild is not _UNKNOWN_GUILD:
+            gid = getattr(guild, "id", None)
+            return gid if isinstance(gid, int) else _UNKNOWN_GUILD
+        for attr in ("message", "channel"):  # Reaction -> message, etc.
+            sub = getattr(obj, attr, _UNKNOWN_GUILD)
+            if sub is not _UNKNOWN_GUILD:
+                found = _guild_of(sub, depth + 1)
+                if found is not _UNKNOWN_GUILD:
+                    return found
+        if isinstance(obj, (list, tuple)) and obj:  # bulk message delete
+            return _guild_of(obj[0], depth + 1)
+    except Exception:
+        return _UNKNOWN_GUILD
+    return _UNKNOWN_GUILD
+
+
+def event_guild_scope(args: tuple[object, ...]) -> object:
+    """The guild id an event belongs to, None for a DM, else _UNKNOWN_GUILD."""
+    saw_dm = False
+    for arg in args:
+        found = _guild_of(arg)
+        if isinstance(found, int):
+            return found
+        if found is None:
+            saw_dm = True
+    return None if saw_dm else _UNKNOWN_GUILD
+
+
+_warned_unknown_events: set[str] = set()
+
+
+def cog_listeners_allowed(event_name: str, args: tuple[object, ...]) -> bool:
+    """Whether cog listeners (Bot.extra_events) may receive this event."""
+    scope = event_guild_scope(args)
+    if scope is _UNKNOWN_GUILD:
+        if event_name in GLOBAL_EVENTS:
+            return True
+        if event_name not in _warned_unknown_events:
+            _warned_unknown_events.add(event_name)
+            logging.warning("Guild guard: can't tell which guild event %r is from; cog listeners skipped (fail closed)", event_name)
+        return False
+    return not is_restricted_guild(scope)  # pyright: ignore[reportArgumentType]
+
+
+async def _send_ephemeral_notice(interaction: discord.Interaction, msg: str) -> None:
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        else:
+            await interaction.response.send_message(msg, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        pass
+
+
+class GuardedContext(commands.Context["TerrierBot"]):
+    """Context whose send() defaults to no pings outside the protected guilds.
+    Callers that pass allowed_mentions themselves are left as they are."""
+
+    def _guard_guild_id(self) -> int | None:
+        if self.interaction is not None:
+            return self.interaction.guild_id
+        return self.guild.id if self.guild is not None else None
+
+    @override
+    async def send(self, content: str | None = None, **kwargs: Any) -> discord.Message:  # pyright: ignore[reportIncompatibleMethodOverride]
+        if kwargs.get("allowed_mentions") is None and is_restricted_guild(self._guard_guild_id()):
+            kwargs["allowed_mentions"] = discord.AllowedMentions.none()
+        return await super().send(content, **kwargs)
+
+
+class GuardedCommandTree(app_commands.CommandTree["TerrierBot"]):
+    """Blocks app commands and context menus outside the protected guilds,
+    except the allowlist (rate-limited per user) and /owodvent."""
+
+    @override
+    async def interaction_check(self, interaction: discord.Interaction[TerrierBot], /) -> bool:
+        guild_id = interaction.guild_id
+        if not is_restricted_guild(guild_id):
+            return True
+        data: dict[str, Any] = interaction.data or {}  # pyright: ignore[reportAssignmentType]
+        name = str(data.get("name", ""))
+        is_slash = data.get("type", 1) == 1  # 2/3 are user/message context menus
+        if is_slash and name in GUARD_EXEMPT_APP_COMMANDS:
+            return True
+        allowed = is_slash and name in EXTERNAL_ALLOWED_COMMANDS
+        if interaction.type is discord.InteractionType.autocomplete:
+            return allowed  # can't send a message to an autocomplete
+        if not allowed:
+            await _send_ephemeral_notice(interaction, EXTERNAL_BLOCK_MESSAGE)
+            return False
+        remaining = self.client.external_cooldown_remaining(interaction.user.id, name)
+        if remaining > 0:
+            await _send_ephemeral_notice(interaction, f"Slow down! Try again in {math.ceil(remaining)}s.")
+            return False
+        return True
+
+
 class TerrierBot(commands.Bot):
 
     def __init__(self, command_prefix : Callable[[TerrierBot, discord.Message], list[str]], **options : Any) -> None: # pyright: ignore[reportAny, reportExplicitAny]
+        options.setdefault("tree_cls", GuardedCommandTree)
         super().__init__(command_prefix, **options) # pyright: ignore[reportAny]
+
+        # Guild lockdown state (see the section above this class).
+        self._external_cooldowns: dict[tuple[int, str], float] = {}
+        self._block_notice_last: dict[int, float] = {}
+        self._guard_tasks: set[asyncio.Task[None]] = set()
+        parsers = self._connection.parsers  # pyright: ignore[reportPrivateUsage]
+        parsers["INTERACTION_CREATE"] = self._guard_interaction_create(parsers["INTERACTION_CREATE"])
 
         self.prefixes : dict[int, str] = {}
         self._first_ready : bool = True
@@ -115,6 +283,165 @@ class TerrierBot(commands.Bot):
             self._startup_failure_timestamps = sh.get("startup_failure_timestamps", [])
             self._startup_alerts_suppressed = sh.get("startup_alerts_suppressed", False)
             self._startup_loop_alert_sent = sh.get("startup_loop_alert_sent", False)
+
+    #--------------------------------------------
+    # Guild lockdown hooks
+    #--------------------------------------------
+
+    @override
+    def dispatch(self, event_name: str, /, *args: Any, **kwargs: Any) -> None:
+        if cog_listeners_allowed(event_name, args):
+            super().dispatch(event_name, *args, **kwargs)
+        else:
+            # Core handlers only (on_message -> process_commands, on_guild_join,
+            # on_command_error, wait_for futures). No cog listener runs.
+            discord.Client.dispatch(self, event_name, *args, **kwargs)
+
+    @override
+    async def get_context(self, origin: discord.Message | discord.Interaction, /, *, cls: Any = discord.utils.MISSING) -> Any:  # pyright: ignore[reportIncompatibleMethodOverride]
+        if cls is discord.utils.MISSING:
+            cls = GuardedContext
+        return await super().get_context(origin, cls=cls)
+
+    @override
+    async def process_commands(self, message: discord.Message, /) -> None:
+        if message.author.bot:
+            return
+        ctx = await self.get_context(message)
+        guild_id = message.guild.id if message.guild is not None else None
+        if ctx.command is not None and is_restricted_guild(guild_id):
+            root = ctx.command.root_parent or ctx.command
+            if not external_command_allowed(guild_id, root.name):
+                await self.notify_external_block(ctx)
+                return
+            if self.external_cooldown_remaining(message.author.id, root.name) > 0:
+                return  # dropped silently, so there's nothing to spam
+        await self.invoke(ctx)
+
+    def external_cooldown_remaining(self, user_id: int, command_name: str) -> float:
+        """Per-user cooldown for allowlisted commands outside protected guilds.
+        Returns 0 and starts the cooldown if the user isn't on it."""
+        now = time.monotonic()
+        key = (user_id, command_name)
+        last = self._external_cooldowns.get(key)
+        if last is not None and now - last < EXTERNAL_COMMAND_COOLDOWN_SECONDS:
+            return EXTERNAL_COMMAND_COOLDOWN_SECONDS - (now - last)
+        self._external_cooldowns[key] = now
+        if len(self._external_cooldowns) > 5000:
+            self._external_cooldowns = {
+                k: t for k, t in self._external_cooldowns.items() if now - t < EXTERNAL_COMMAND_COOLDOWN_SECONDS
+            }
+        return 0.0
+
+    async def notify_external_block(self, ctx: Context) -> None:
+        """Tell the user a command is Terrier Hub only. Ephemeral for slash;
+        for prefix, at most once per user per cooldown window, with no pings."""
+        if ctx.interaction is not None:
+            await _send_ephemeral_notice(ctx.interaction, EXTERNAL_BLOCK_MESSAGE)
+            return
+        now = time.monotonic()
+        last = self._block_notice_last.get(ctx.author.id)
+        if last is not None and now - last < EXTERNAL_BLOCK_NOTICE_COOLDOWN_SECONDS:
+            return
+        self._block_notice_last[ctx.author.id] = now
+        if len(self._block_notice_last) > 5000:
+            self._block_notice_last = {
+                k: t for k, t in self._block_notice_last.items() if now - t < EXTERNAL_BLOCK_NOTICE_COOLDOWN_SECONDS
+            }
+        try:
+            await ctx.message.reply(
+                EXTERNAL_BLOCK_MESSAGE, mention_author=False, allowed_mentions=discord.AllowedMentions.none()
+            )
+        except discord.HTTPException:
+            pass
+
+    def _guard_interaction_create(self, original: Callable[[Any], None]) -> Callable[[Any], None]:
+        """Wraps the INTERACTION_CREATE parser so component (type 3) and modal
+        (type 5) interactions from non-protected guilds never reach a view,
+        dynamic item, or modal unless their custom_id is allowlisted. App
+        commands (types 2/4) go through GuardedCommandTree instead."""
+
+        def guarded(data: Any) -> None:
+            if data.get("type") in (3, 5):
+                raw_guild_id = data.get("guild_id")
+                guild_id = int(raw_guild_id) if raw_guild_id is not None else None
+                custom_id = str((data.get("data") or {}).get("custom_id", ""))
+                if not external_component_allowed(guild_id, custom_id):
+                    try:
+                        interaction: discord.Interaction = discord.Interaction(data=data, state=self._connection)  # pyright: ignore[reportPrivateUsage]
+                    except Exception:
+                        # Still blocked (fail closed); just can't tell the user.
+                        logging.exception("Guild guard: couldn't build blocked interaction %r", custom_id)
+                        return
+                    task = asyncio.get_running_loop().create_task(_send_ephemeral_notice(interaction, EXTERNAL_BLOCK_MESSAGE))
+                    self._guard_tasks.add(task)
+                    task.add_done_callback(self._guard_tasks.discard)
+                    return
+            original(data)
+
+        return guarded
+
+    def prepare_guild_commands(self, guild: discord.abc.Snowflake) -> None:
+        """Stage the app commands a guild should have before tree.sync(guild=...):
+        everything (as before) for protected guilds, only the allowlist elsewhere."""
+        if not is_restricted_guild(guild.id):
+            self.copy_global_to_guild(guild)
+            return
+        self.tree.clear_commands(guild=guild)
+        user_install_only = {cmd.name for cmd in self._user_install_only_commands()}
+        for cmd in self.tree.get_commands():
+            if (
+                isinstance(cmd, (app_commands.Command, app_commands.Group))
+                and cmd.name in EXTERNAL_ALLOWED_COMMANDS
+                and cmd.name not in user_install_only
+            ):
+                self.tree.add_command(cmd, guild=guild, override=True)
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        if is_restricted_guild(guild.id):
+            try:
+                await self._report_external_guild_join(guild)
+            except Exception:
+                logging.exception("Failed to report join of guild %s (%d)", guild.name, guild.id)
+        try:
+            self.prepare_guild_commands(guild)
+            synced = await self.tree.sync(guild=guild)
+            logging.info("Synced %d app command(s) to newly joined guild %s (%d)", len(synced), guild.name, guild.id)
+        except Exception as exc:
+            await self.report_exception(category="command_sync", affected=f"guild:{guild.id}", error=exc)
+
+    async def _report_external_guild_join(self, guild: discord.Guild) -> None:
+        added_by = "unknown (no View Audit Log permission)"
+        me = guild.me
+        if me is not None and me.guild_permissions.view_audit_log and self.user is not None:
+            added_by = "unknown (no matching audit log entry)"
+            try:
+                async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.bot_add):
+                    target = entry.target
+                    if target is not None and target.id == self.user.id and entry.user is not None:
+                        added_by = f"{discord.utils.escape_markdown(str(entry.user))} (`{entry.user.id}`)"
+                        break
+            except discord.HTTPException:
+                added_by = "unknown (audit log fetch failed)"
+
+        owner: discord.abc.User | None = guild.owner
+        if owner is None and guild.owner_id is not None:
+            try:
+                owner = await self.fetch_user(guild.owner_id)
+            except discord.HTTPException:
+                owner = None
+        owner_text = f"{discord.utils.escape_markdown(str(owner))} (`{owner.id}`)" if owner is not None else f"`{guild.owner_id}`"
+
+        text = (
+            "📥 **TerrierBot was added to a non-Terrier Hub server** (locked down: allowlisted commands only)\n"
+            f"**Server:** {discord.utils.escape_markdown(guild.name)} (`{guild.id}`)\n"
+            f"**Owner:** {owner_text}\n"
+            f"**Members:** {guild.member_count}\n"
+            f"**Added by:** {added_by}"
+        )
+        channel = self.get_channel(ERROR_CHANNEL_ID) or await self.fetch_channel(ERROR_CHANNEL_ID)
+        if isinstance(channel, discord.abc.Messageable):
+            await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
 
     def _save_monitoring_state(self) -> None:
         with shelve.open(SHELVE_FILE) as sh:
@@ -377,7 +704,7 @@ class TerrierBot(commands.Bot):
         total_synced = 0
         for guild in self.guilds:
             try:
-                self.copy_global_to_guild(guild)
+                self.prepare_guild_commands(guild)
                 synced = await self.tree.sync(guild=guild)
                 total_synced += len(synced)
                 logging.info(
@@ -500,6 +827,9 @@ class TerrierBot(commands.Bot):
         if isinstance(error, commands.CommandNotFound):
             logging.debug(f"command not found {ctx.message.content} (by {ctx.author})")
             return
+        if isinstance(error, ExternalGuildBlocked):
+            await self.notify_external_block(ctx)
+            return
         if isinstance(error, commands.MaxConcurrencyReached):
             _ = await ctx.send(self._uwuify_error(ctx, "Too many people running this command at a time"))
             return
@@ -576,6 +906,21 @@ bot = TerrierBot(
 )
 
 bot.help_command = None
+
+
+@bot.check
+async def _external_guild_check(ctx: Context) -> bool:
+    """Backstop for the guild lockdown: process_commands and the command tree
+    already stop non-allowlisted commands outside the protected guilds before
+    they get here, but anything that invokes a command another way still hits
+    this (bot checks also run for hybrid commands invoked as slash commands)."""
+    if ctx.command is None:
+        return True
+    guild_id = ctx.interaction.guild_id if ctx.interaction is not None else (ctx.guild.id if ctx.guild is not None else None)
+    root = ctx.command.root_parent or ctx.command
+    if external_command_allowed(guild_id, root.name):
+        return True
+    raise ExternalGuildBlocked(EXTERNAL_BLOCK_MESSAGE)
 
 
 
@@ -698,7 +1043,7 @@ async def status_command(interaction: discord.Interaction) -> None:
 async def sync(ctx: Context):
     """Sync slash commands to this server. (Owner only)"""
     assert ctx.guild is not None
-    bot.copy_global_to_guild(ctx.guild)
+    bot.prepare_guild_commands(ctx.guild)
     synced = await bot.tree.sync(guild=ctx.guild)
     await bot._sync_user_install_commands()  # pyright: ignore[reportPrivateUsage]
     await ctx.send(f"Synced {len(synced)} slash command(s) to this server.")
