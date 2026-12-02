@@ -12,6 +12,7 @@ TerrierBot currently supports:
 - Live MBTA Green Line ETA checks through `mbta`, plus MBTA Pride Train (car #3706) tracking through `mbtgay`, and Burger Train (cars #3804 and #3855, a Double Cheeseburger when both are out) tracking through `mburgta`, and Guinness Train (car #3712) tracking through `mbeerta`
 - BU campus weather (current conditions + today's forecast, in °F and °C) through `weather`, sourced from the National Weather Service, plus an automatic daily 9 AM post
 - BU emergency contact numbers through `emergency`
+- BU dining hall menus through `dining`, weekly hall hours through `dininghours`, and what's open right now through `diningopen`, read from bu.edu/dining (cached; allergen info is relayed, not authoritative)
 - Community features such as `hello`, `goodbye`, `love`, `banner`, `boost`, and `pride`
 - Anonymous feedback and moderation tools such as `feedbacksetup`, `warn`, `warncount`, `warninfo`, `mywarns`, and `warnremove`
 - A shared moderation case log across kicks, timeouts, and bans, viewable per-member with `modlogs`
@@ -111,6 +112,9 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=mbeerta` / `/mbeerta` | Track the MBTA Guinness Train (Green Line car #3712), if it's currently running |
 | `=weather` / `/weather` | Show current conditions and today's forecast for BU campus (°F/°C), from the National Weather Service |
 | `=emergency` / `/emergency` | Show BU emergency contact numbers |
+| `=dining` / `/dining` `<hall> [meal] [today\|tomorrow]` | Show a dining hall's menu (`marciano`, `warren`, `west`, `fenway`) with dietary tags and calories; buttons to switch meal/day and show allergens. Fenway links to Sodexo's site |
+| `=dininghours` / `/dininghours` `<hall>` | Show a dining hall's posted hours for the next 7 days (`marciano`, `warren`, `west`) |
+| `=diningopen` / `/diningopen` `[area]` | Show which BU dining locations are open right now, grouped by area (`Central`, `East`, `West`, `Fenway`) |
 
 ### Community and fun
 
@@ -197,6 +201,7 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 - Owner-only maintenance commands are available for bot upkeep and debugging.
 - The bot stores small pieces of state in `terrierbot.shelve` and reads the token from `token.txt` or `DISCORD_TOKEN` when it starts.
 - The birthday role is assigned and removed automatically once a day, based on the current date in America/New_York — `/birthday export` and `/birthday override` require the mod role.
+- Dining data is scraped from bu.edu/dining and cached in memory (30 min for hall pages/menus, 15 min for Open Now); if bu.edu is down the bot serves the last good copy marked "(stale)". Marciano, Warren and West use their date-specific posted hours; other locations use the Open Now page's typical hours. Fenway's menu is on Sodexo's site, which disallows automated access, so `/dining fenway` only links to it. Tests: `python -m pytest tests/test_dining.py`.
 - Class chat detection has no command — it watches messages for BU class codes, points to that class's thread in the class-chats forum channel if one exists, and auto-creates one (with a tag, when a matching one exists) once a code is mentioned 3+ times in 30 days. Reminders for the same code/channel are throttled to once per 24h.
 
 ## Troubleshooting
