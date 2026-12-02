@@ -33,6 +33,8 @@ PRIDE_TRAIN_CAR_NUMBER = "3706"
 BURGER_TRAIN_CAR_NUMBERS: tuple[str, ...] = ("3804", "3855")
 # The Guinness-liveried Green Line car.
 GUINNESS_TRAIN_CAR_NUMBER = "3712"
+# Pinged whenever the Pride car and a Burger car are coupled together.
+GAY_BURGER_PING_USER_ID = 394170411660607511
 GREEN_LINE_ROUTE_IDS: tuple[str, ...] = ("Green-B", "Green-C", "Green-D", "Green-E")
 
 # MBTA direction_id convention for the Green Line (all branches share it):
@@ -778,6 +780,73 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
         embed.set_footer(text="Source: MBTA v3 API 🏳️‍🌈")
         return embed
 
+    def _build_gay_burger_embed(
+        self,
+        status: PrideTrainStatus,
+        burger_cars: list[str],
+        other_burgers: list[tuple[str, PrideTrainStatus]] | None = None,
+    ) -> discord.Embed:
+        """The Pride car coupled into the same train as Burger car(s)."""
+        branch = LINE_DISPLAY_NAME.get(status.route_id, "the Green Line")
+        phrase = _pride_status_phrase(status)
+        arrow = "➡️" if status.direction_id == DIR_EASTBOUND else "⬅️"
+        direction_label = _direction_label(status.direction_id)
+        burger_text = " **and** ".join(f"🍔 Burger Car #{car}" for car in burger_cars)
+
+        embed = discord.Embed(
+            title="🌈🍔 GAY BURGER ALERT 🍔🌈",
+            description=(
+                f"🚨 OMG THEY'RE TOGETHER 🚨\n\n"
+                f"🏳️‍🌈 Pride Car #{PRIDE_TRAIN_CAR_NUMBER} is coupled with {burger_text} "
+                f"on the **{branch}**! 🏳️‍🌈\n\n"
+                f"🌈🍔 {phrase} — {arrow} {direction_label} 🍔🌈"
+            ),
+            color=discord.Color.from_rgb(255, 105, 180),
+        )
+        for car, other in other_burgers or []:
+            other_branch = LINE_DISPLAY_NAME.get(other.route_id, "the Green Line")
+            other_arrow = "➡️" if other.direction_id == DIR_EASTBOUND else "⬅️"
+            embed.add_field(
+                name=f"🍔 Also out: Burger Car #{car}",
+                value=(
+                    f"On the **{other_branch}**, {_pride_status_phrase(other)} — "
+                    f"{other_arrow} {_direction_label(other.direction_id)}"
+                ),
+                inline=False,
+            )
+        embed.set_footer(text="Source: MBTA v3 API 🏳️‍🌈🍔")
+        return embed
+
+    async def _send_gay_burger_alert(
+        self,
+        ctx: Context,
+        status: PrideTrainStatus,
+        burger_cars: list[str],
+        other_burgers: list[tuple[str, PrideTrainStatus]],
+    ) -> None:
+        # Explicit allowed_mentions: the bot's guarded send strips all
+        # mentions in restricted guilds unless the caller passes its own.
+        await ctx.send(
+            f"<@{GAY_BURGER_PING_USER_ID}>",
+            embed=self._build_gay_burger_embed(status, burger_cars, other_burgers),
+            allowed_mentions=discord.AllowedMentions(
+                everyone=False, roles=False, users=[discord.Object(id=GAY_BURGER_PING_USER_ID)]
+            ),
+        )
+
+    async def _fetch_pride_and_burgers(
+        self,
+    ) -> tuple[PrideTrainStatus | None, list[tuple[str, PrideTrainStatus]]]:
+        """Fetch the Pride car and every Burger car concurrently. Returns the
+        Pride status and the list of (car_number, status) for Burger cars
+        that are currently out."""
+        pride, *burgers = await asyncio.gather(
+            self._fetch_pride_train_vehicle(PRIDE_TRAIN_CAR_NUMBER),
+            *(self._fetch_pride_train_vehicle(car) for car in BURGER_TRAIN_CAR_NUMBERS),
+        )
+        found = [(car, s) for car, s in zip(BURGER_TRAIN_CAR_NUMBERS, burgers) if s is not None]
+        return pride, found
+
     # ------------------------------------------------------------------
     # Commands
     # ------------------------------------------------------------------
@@ -858,9 +927,15 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
         # — both responses below are public.
         await ctx.defer()
 
-        status = await self._fetch_pride_train_vehicle()
+        status, burgers = await self._fetch_pride_and_burgers()
         if status is None:
             await ctx.send("🏳️‍🌈🌈 No sign of the Pride Train right now.... MBTA homophobic? 🌈🏳️‍🌈")
+            return
+
+        coupled_burgers = [car for car, s in burgers if s.vehicle_id == status.vehicle_id]
+        if coupled_burgers:
+            others = [(car, s) for car, s in burgers if car not in coupled_burgers]
+            await self._send_gay_burger_alert(ctx, status, coupled_burgers, others)
             return
 
         embed = self._build_pride_train_embed(status)
@@ -874,13 +949,17 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
         # Defer immediately: the MBTA API call can outrun Discord's 3s ack window.
         await ctx.defer()
 
-        results = await asyncio.gather(
-            *(self._fetch_pride_train_vehicle(car) for car in BURGER_TRAIN_CAR_NUMBERS)
-        )
-        found = [(car, s) for car, s in zip(BURGER_TRAIN_CAR_NUMBERS, results) if s is not None]
+        pride, found = await self._fetch_pride_and_burgers()
         if not found:
             await ctx.send("🍔🌱 No sign of the Burger Train right now.... MBTA vegan? 🌱🍔")
             return
+
+        if pride is not None:
+            coupled_burgers = [car for car, s in found if s.vehicle_id == pride.vehicle_id]
+            if coupled_burgers:
+                others = [(car, s) for car, s in found if car not in coupled_burgers]
+                await self._send_gay_burger_alert(ctx, pride, coupled_burgers, others)
+                return
 
         def where(status: PrideTrainStatus) -> tuple[str, str]:
             branch = LINE_DISPLAY_NAME.get(status.route_id, "the Green Line")
