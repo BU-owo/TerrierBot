@@ -145,7 +145,7 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=rule [number]` / `/rule [number]` | Show a server rule by number, or the full numbered list if left blank |
 | `=advent [day]` / `/advent [day]` | Show an owodvent calendar picture: today's once it's been opened, or any past December day (autocomplete lists the ones available) |
 | `=adventpost <day>` / `/adventpost day:` | Post a test gift for any day (0-31) right now in the test channel, bypassing the schedule. Day 0 is a reserved test day (upload captioned `0 test`). Test gifts and their reveals stay in the test channel and don't touch the real calendar (mod role required) |
-| *(no command)* owodvent calendar | Every December day, a "Click to Open Gift" embed is posted at a random time between 10 AM and 10 PM ET once chat is active (5+ messages in 10 min), or at 9:30 PM regardless. First click wins and reveals that day's picture from the upload channel; unopened gifts are reposted every 20 min, up to 3 times |
+| *(no command)* owodvent calendar | Every December day, a "Click to Open Gift" embed is posted at a random time between 9 AM and 7 PM ET once chat is active (5+ messages in 10 min), or at 6:30 PM regardless. First click wins and reveals that day's picture from the upload channel; unopened gifts are reposted every 20 min, up to 3 times |
 
 ### Moderation, feedback, and management
 
