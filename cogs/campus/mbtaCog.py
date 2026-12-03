@@ -33,8 +33,9 @@ PRIDE_TRAIN_CAR_NUMBER = "3706"
 # Both of these cars wear the burger livery. When both are out at once it's a
 # Double Cheeseburger.
 BURGER_TRAIN_CAR_NUMBERS: tuple[str, ...] = ("3804", "3855")
-# The Guinness-liveried Green Line car.
-GUINNESS_TRAIN_CAR_NUMBER = "3712"
+# Both of these cars wear the Guinness livery. When both are out at once it's
+# ALCOHOLIC BEHAVIOR.
+GUINNESS_TRAIN_CAR_NUMBERS: tuple[str, ...] = ("3712", "3671")
 # Pinged (in Terrier Hub only) when the Pride car and a Burger car are coupled.
 GAY_BURGER_PING_USER_ID = 394170411660607511
 GREEN_LINE_ROUTE_IDS: tuple[str, ...] = ("Green-B", "Green-C", "Green-D", "Green-E")
@@ -1010,25 +1011,52 @@ class MBTACog(commands.Cog, name="MBTA", description="Live MBTA Green Line ETAs 
 
     @commands.hybrid_command(
         name="mbeerta",
-        description="Track the MBTA Guinness Train (Green Line car #3712), if it's out today.",
+        description="Track the MBTA Guinness Trains (Green Line cars #3712 and #3671), if they're out today.",
     )
     async def mbeerta(self, ctx: Context) -> None:
         # Defer immediately: the MBTA API call can outrun Discord's 3s ack window.
         await ctx.defer()
 
-        status = await self._fetch_pride_train_vehicle(GUINNESS_TRAIN_CAR_NUMBER)
-        if status is None:
+        statuses = await asyncio.gather(
+            *(self._fetch_pride_train_vehicle(car) for car in GUINNESS_TRAIN_CAR_NUMBERS)
+        )
+        found = [(car, s) for car, s in zip(GUINNESS_TRAIN_CAR_NUMBERS, statuses) if s is not None]
+        if not found:
             await ctx.send("🍺🚱 No sign of the Guinness Train right now.... MBTA gone sober? 🚱🍺")
             return
 
-        branch = LINE_DISPLAY_NAME.get(status.route_id, "the Green Line")
-        arrow = "➡️" if status.direction_id == DIR_EASTBOUND else "⬅️"
+        def where(status: PrideTrainStatus) -> tuple[str, str]:
+            branch = LINE_DISPLAY_NAME.get(status.route_id, "the Green Line")
+            arrow = "➡️" if status.direction_id == DIR_EASTBOUND else "⬅️"
+            return branch, f"{_pride_status_phrase(status)} — {arrow} {_direction_label(status.direction_id)}"
+
+        if len(found) == 1:
+            car, status = found[0]
+            branch, line = where(status)
+            title = "🍺🍻 Guinness Train Tracker 🍻🍺"
+            description = f"🍻 Car #{car} is out riding the **{branch}**! 🍻\n\n🍺 {line} 🍺"
+        elif found[0][1].vehicle_id == found[1][1].vehicle_id:
+            # Both Guinness cars coupled into the same train.
+            branch, line = where(found[0][1])
+            title = "🍺🥴🍺 ALCOHOLIC BEHAVIOR 🍺🥴🍺"
+            description = (
+                f"🍻🥴 Cars #{found[0][0]} **and** #{found[1][0]} are coupled together on the "
+                f"**{branch}**! Two pints, one train. Somebody cut the MBTA off. 🥴🍻\n\n🍺🍺 {line} 🍺🍺"
+            )
+        else:
+            title = "🍺🥴🍺 ALCOHOLIC BEHAVIOR 🍺🥴🍺"
+            lines = []
+            for car, status in found:
+                branch, line = where(status)
+                lines.append(f"🍺 **Car #{car}** on the **{branch}**\n{line}")
+            description = (
+                "🥴🍻 Both Guinness Trains are out right now. The MBTA is on a bar crawl. 🍻🥴\n\n"
+                + "\n\n".join(lines)
+            )
+
         embed = discord.Embed(
-            title="🍺🍻 Guinness Train Tracker 🍻🍺",
-            description=(
-                f"🍻 Car #{GUINNESS_TRAIN_CAR_NUMBER} is out riding the **{branch}**! 🍻\n\n"
-                f"🍺 {_pride_status_phrase(status)} — {arrow} {_direction_label(status.direction_id)} 🍺"
-            ),
+            title=title,
+            description=description,
             color=discord.Color.from_rgb(26, 18, 11),
         )
         embed.set_footer(text="Source: MBTA v3 API 🍺 Please ride responsibly 🍻")

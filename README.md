@@ -9,7 +9,7 @@ TerrierBot currently supports:
 - BU course and department lookups through the `class` and `search` features
 - BU club discovery through `club`
 - RateMyProfessors lookups through `rmp`
-- Live MBTA Green Line ETA checks through `mbta`, plus MBTA Pride Train (car #3706) tracking through `mbtgay`, and Burger Train (cars #3804 and #3855, a Double Cheeseburger when both are out) tracking through `mburgta`, and Guinness Train (car #3712) tracking through `mbeerta`
+- Live MBTA Green Line ETA checks through `mbta`, plus MBTA Pride Train (car #3706) tracking through `mbtgay`, and Burger Train (cars #3804 and #3855, a Double Cheeseburger when both are out) tracking through `mburgta`, and Guinness Train (cars #3712 and #3671, ALCOHOLIC BEHAVIOR when both are out) tracking through `mbeerta`
 - BU campus weather (current conditions + today's forecast, in °F and °C) through `weather`, sourced from the National Weather Service, plus an automatic daily 9 AM post
 - BU emergency contact numbers through `emergency`
 - BU dining hall menus through `dining`, weekly hall hours through `dininghours`, and what's open right now through `diningopen`, read from bu.edu/dining (cached; allergen info is relayed, not authoritative)
@@ -109,7 +109,7 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=mbta` / `/mbta` | Check live MBTA Green Line ETAs |
 | `=mbtgay` / `/mbtgay` | Track the MBTA Pride Train (Green Line car #3706), if it's currently running |
 | `=mburgta` / `/mburgta` | Track the MBTA Burger Trains (Green Line cars #3804 and #3855), if they're currently running — shows a Double Cheeseburger when both are out |
-| `=mbeerta` / `/mbeerta` | Track the MBTA Guinness Train (Green Line car #3712), if it's currently running |
+| `=mbeerta` / `/mbeerta` | Track the MBTA Guinness Trains (Green Line cars #3712 and #3671), if they're currently running — shows ALCOHOLIC BEHAVIOR when both are out |
 | `=weather` / `/weather` | Show current conditions and today's forecast for BU campus (°F/°C), from the National Weather Service |
 | `=emergency` / `/emergency` | Show BU emergency contact numbers |
 | `=dining` / `/dining` `<hall> [meal] [today\|tomorrow] [diet]` | Show a dining hall's menu (`marciano`, `warren`, `west`, `fenway`) as compact per-station highlights (condiments hidden, build-your-own stations on one line). Pick a station to see everything it has, or toggle Details (tags, calories, allergens) / allergens; switch meal or day. `diet` = `vegan`, `vegetarian`, `gluten-free` or `halal` shows only those items. Fenway links to Sodexo's site |
