@@ -45,9 +45,9 @@ INDEX_TTL_SECONDS = 60
 CACHE_DIR = os.path.join(os.path.expanduser("~"), "terrierbot_data", "advent")
 
 # Daily schedule, all ET.
-WINDOW_START_HOUR = 10
-WINDOW_END_HOUR = 22
-FALLBACK_HOUR, FALLBACK_MINUTE = 21, 30
+WINDOW_START_HOUR = 9
+WINDOW_END_HOUR = 19
+FALLBACK_HOUR, FALLBACK_MINUTE = 18, 30
 ACTIVE_MESSAGE_COUNT = 5
 ACTIVE_WINDOW = timedelta(minutes=10)
 REPOST_AFTER_SECONDS = 20 * 60
@@ -476,8 +476,13 @@ class AdventCog(commands.Cog, name="Advent", description="The December owodvent 
             state = _load_day(day)
 
             # Today's plan: picked on the first tick after midnight, or from
-            # whatever's left of the window if we started up mid-day.
-            if "scheduled_ts" not in state:
+            # whatever's left of the window if we started up mid-day. A saved
+            # unposted time past the window's end (e.g. from an older, later
+            # window) is re-picked too.
+            if "scheduled_ts" not in state or (
+                state.get("post_count", 0) == 0
+                and state["scheduled_ts"] > max(_at(day, WINDOW_END_HOUR), now).timestamp()
+            ):
                 start = max(_at(day, WINDOW_START_HOUR), now)
                 end = _at(day, WINDOW_END_HOUR)
                 ts = random.uniform(start.timestamp(), end.timestamp()) if start < end else now.timestamp()
