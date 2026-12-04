@@ -413,6 +413,14 @@ def _build_embed2031faq_sequence() -> list[discord.Embed]:
         ),
         inline=False,
     )
+    embed2.add_field(
+        name="📚 School",
+        value=(
+            "• **Course Registration:** Mid-June\n"
+            "• **First Day of School!!!!** September 2nd, 2027"
+        ),
+        inline=False,
+    )
 
     embed3 = discord.Embed(
         color=discord.Color(0xF25C7A),
@@ -442,15 +450,14 @@ def _build_embed2031faq_sequence() -> list[discord.Embed]:
     embed3.add_field(
         name="What is CGS?",
         value=(
-            "CGS is the **College of General Studies**. You start in January and study in CGS for "
+            "CGS is the College of General Studies. You start in January and study in CGS for "
             "two years, completing nearly all of your HUB requirements before you switch to any "
             "school at BU for your final two years. You get the same exact degree, just a "
-            "different path.\n\n"
-            "Usually, students admitted to CGS had a non-traditional path, or had a weak point in "
-            "their application which made it so BU couldn't admit through the typical route, but "
-            "BU really wanted that student at the university, so they put them in CGS.\n\n"
-            "• You are not bound via the ED decision if you do not get into your first choice school.\n"
-            "• You cannot transfer out of CGS early or appeal the decision."
+            "different path. Usually, students admitted to CGS had a non-traditional path, or had "
+            "a weak point in their application which made it so BU couldn't admit through the "
+            "typical route, but BU really wanted that student at the university, so they put them "
+            "in CGS. You are not bound via the ED decision if you do not get into your first "
+            "choice school. You cannot transfer out of CGS early or appeal the decision."
         ),
         inline=False,
     )
