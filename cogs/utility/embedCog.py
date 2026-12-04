@@ -376,6 +376,115 @@ def _build_embedhousing_sequence() -> list[discord.Embed]:
 
     return [embed1, embed2, embed3, embed4, embed5]
 
+
+def _build_embed2031faq_sequence() -> list[discord.Embed]:
+    embed1 = discord.Embed(
+        color=discord.Color(0xFFC15E),
+        title="🎉 JUST ADMITTED FAQs!",
+        description=(
+            "Welcome to BU! Please know that as other deadlines grow closer, I will release "
+            "topic-based FAQs/guides for you, but this is probably what is most urgently on your mind!"
+        ),
+    )
+
+    embed2 = discord.Embed(
+        color=discord.Color(0xFF8C42),
+        title="📅 Timeline",
+        description=(
+            "The last day to commit to BU is **May 1st**. All the important (and time sensitive) "
+            "deadlines are not until **AFTER** that!"
+        ),
+    )
+    embed2.add_field(
+        name="🏠 Housing",
+        value=(
+            "• **Application Opens:** April (it is NOT first-come, first-serve... no rush!)\n"
+            "• **Application Closes:** May\n"
+            "• **Housing Assignments Released:** June"
+        ),
+        inline=False,
+    )
+    embed2.add_field(
+        name="💸 Tuition",
+        value=(
+            "• **Deposit Due:** January (ED1), February (ED2), May 1st (RD)\n"
+            "• **Tuition Payment:** Early August\n"
+            "• Sign up for a payment plan in **MAY** to avoid a large lump sum payment"
+        ),
+        inline=False,
+    )
+
+    embed3 = discord.Embed(
+        color=discord.Color(0xF25C7A),
+        title="❓ FAQs",
+    )
+    embed3.add_field(
+        name="Can I change my major?",
+        value=(
+            "Yes! Sometimes you can reach out to admissions after being accepted and ask for an "
+            "official change, but if not, it is really easy to register for your intended major "
+            "and do the official switch later."
+        ),
+        inline=False,
+    )
+    embed3.add_field(
+        name="Is there grade deflation?",
+        value=(
+            "Sigh… Largely a myth. BU grades fairly, and the average grade in most classes is a "
+            "B to B+. Other schools have rampant inflation, where 70% of grades given are an A. "
+            "At BU, A's mean something, and med schools, law schools, and employers know that some "
+            "schools artificially inflate their students' grades. At BU, you get the grade you "
+            "earn. No handouts!\n"
+            "-# Note: There are OF COURSE a few exceptions and problematic classes!"
+        ),
+        inline=False,
+    )
+    embed3.add_field(
+        name="What is CGS?",
+        value=(
+            "CGS is the **College of General Studies**. You start in January and study in CGS for "
+            "two years, completing nearly all of your HUB requirements before you switch to any "
+            "school at BU for your final two years. You get the same exact degree, just a "
+            "different path.\n\n"
+            "Usually, students admitted to CGS had a non-traditional path, or had a weak point in "
+            "their application which made it so BU couldn't admit through the typical route, but "
+            "BU really wanted that student at the university, so they put them in CGS.\n\n"
+            "• You are not bound via the ED decision if you do not get into your first choice school.\n"
+            "• You cannot transfer out of CGS early or appeal the decision."
+        ),
+        inline=False,
+    )
+    embed3.add_field(
+        name="I can't afford BU! What do I do?",
+        value=(
+            "Appeal your aid. It is worth attempting, even if you only get a bit extra! "
+            "If you still can't afford it, consider other options."
+        ),
+        inline=False,
+    )
+    embed3.add_field(
+        name="Will my aid be decreased?",
+        value=(
+            "BU guarantees your aid for your 4 years. It will increase by percentage with tuition "
+            "increases. No, your aid will NOT decrease if you become a millionaire."
+        ),
+        inline=False,
+    )
+
+    embed4 = discord.Embed(
+        color=discord.Color(0x8E4FA3),
+        title="🧠 What You Should Be Thinking About",
+        description=(
+            "1. Make sure your high school grades don't slip!\n"
+            "2. If you have a disability, start collecting documentation from your doctor, because "
+            "Disability and Access Services (DAS) is known to be slow...\n"
+            "3. You can choose a roommate OR go random. Chat in the Discord to find one!"
+        ),
+    )
+
+    return [embed1, embed2, embed3, embed4]
+
+
 def _build_embedmodhandbook_sequence(server_owner_display: str) -> list[discord.Embed]:
     MOD_IMPORTANT_CHANNEL = 1401924438341062798
     MOD_FEET_CHANNEL = 1446304077213597807
@@ -953,6 +1062,17 @@ class EmbedCog(commands.Cog, name="Embed", description="Send rich embeds. Owner 
             pass
 
         for embed in _build_embedhousing_sequence():
+            await ctx.channel.send(embed=embed)
+
+    @commands.command(name="embed2031faq")
+    async def embed2031faq(self, ctx: Context):
+        """Delete trigger message and post the Class of 2031 just-admitted FAQ embed sequence."""
+        try:
+            await ctx.message.delete()
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+
+        for embed in _build_embed2031faq_sequence():
             await ctx.channel.send(embed=embed)
 
     @commands.command(name="embedmodhandbook")
