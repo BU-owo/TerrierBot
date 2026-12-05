@@ -612,6 +612,7 @@ class QuoteSource:
 class BookEntry:
     id: int
     guild_id: int
+    entry_no: int
     channel_id: int
     message_id: int
     author_id: int
@@ -639,11 +640,21 @@ class BookEntry:
     def to_source(self) -> QuoteSource:
         return QuoteSource(self.guild_id, self.channel_id, self.author_id)
 
+    def choice_label(self) -> str:
+        """"#12 · name: quote preview…" for autocomplete, within Discord's 100 chars."""
+        label = f"#{self.entry_no} · {self.author_display_name}: {' '.join(self.text.split())}"
+        return label if len(label) <= 100 else label[:99].rstrip() + "…"
+
 
 _BOOK_COLUMNS = (
-    "id, guild_id, channel_id, message_id, author_id, author_display_name, "
+    "id, guild_id, entry_no, channel_id, message_id, author_id, author_display_name, "
     "author_username, text, style, added_by, added_at"
 )
+
+
+def _like(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 class QuoteStore:
@@ -653,35 +664,46 @@ class QuoteStore:
     def _init_db(self) -> None:
         os.makedirs(DB_DIR, exist_ok=True)
         conn = sqlite3.connect(DB_PATH)
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS quote_book (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                guild_id INTEGER NOT NULL,
-                channel_id INTEGER NOT NULL,
-                message_id INTEGER NOT NULL,
-                author_id INTEGER NOT NULL,
-                author_display_name TEXT NOT NULL,
-                author_username TEXT NOT NULL,
-                text TEXT NOT NULL,
-                style TEXT NOT NULL,
-                added_by INTEGER NOT NULL,
-                added_at TEXT NOT NULL,
-                UNIQUE (guild_id, message_id)
+        with conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS quote_book (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    message_id INTEGER NOT NULL,
+                    author_id INTEGER NOT NULL,
+                    author_display_name TEXT NOT NULL,
+                    author_username TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    style TEXT NOT NULL,
+                    added_by INTEGER NOT NULL,
+                    added_at TEXT NOT NULL,
+                    entry_no INTEGER,
+                    UNIQUE (guild_id, message_id)
+                )
+                """
             )
-            """
-        )
-        conn.commit()
+            # Highest number ever handed out per server, so numbers of deleted
+            # entries never get reused.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS quote_book_counters ("
+                "guild_id INTEGER PRIMARY KEY, last_no INTEGER NOT NULL)"
+            )
 
-        # Migration from the old per-person saves (saved_quotes): keep the
-        # earliest save of each message, with its saver as who added it. The
-        # old table is renamed rather than dropped so nothing is lost, and the
-        # rename means this only ever runs once.
-        has_old = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'saved_quotes'"
-        ).fetchone()
-        if has_old:
-            with conn:
+            # Migration: quote_book from before entry numbers existed.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(quote_book)")}
+            if "entry_no" not in columns:
+                conn.execute("ALTER TABLE quote_book ADD COLUMN entry_no INTEGER")
+
+            # Migration from the old per-person saves (saved_quotes): keep the
+            # earliest save of each message, with its saver as who added it.
+            # The old table is renamed rather than dropped so nothing is lost,
+            # and the rename means this only ever runs once.
+            has_old = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'saved_quotes'"
+            ).fetchone()
+            if has_old:
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO quote_book (guild_id, channel_id, message_id, author_id,
@@ -700,53 +722,135 @@ class QuoteStore:
                 )
                 conn.execute("DROP INDEX IF EXISTS idx_saved_quotes_guild_saver")
                 conn.execute("ALTER TABLE saved_quotes RENAME TO saved_quotes_premigration")
+
+            # Number anything that doesn't have a number yet, per server, in
+            # the order it was added.
+            unnumbered = conn.execute(
+                "SELECT DISTINCT guild_id FROM quote_book WHERE entry_no IS NULL"
+            ).fetchall()
+            for (guild_id,) in unnumbered:
+                last = self._last_no(conn, guild_id)
+                ids = conn.execute(
+                    "SELECT id FROM quote_book WHERE guild_id = ? AND entry_no IS NULL ORDER BY added_at, id",
+                    (guild_id,),
+                ).fetchall()
+                for (row_id,) in ids:
+                    last += 1
+                    conn.execute("UPDATE quote_book SET entry_no = ? WHERE id = ?", (last, row_id))
+                conn.execute(
+                    "INSERT OR REPLACE INTO quote_book_counters (guild_id, last_no) VALUES (?, ?)",
+                    (guild_id, last),
+                )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_quote_book_entry_no ON quote_book (guild_id, entry_no)"
+            )
         conn.close()
+
+    @staticmethod
+    def _last_no(conn: sqlite3.Connection, guild_id: int) -> int:
+        counter = conn.execute(
+            "SELECT last_no FROM quote_book_counters WHERE guild_id = ?", (guild_id,)
+        ).fetchone()
+        highest = conn.execute(
+            "SELECT MAX(entry_no) FROM quote_book WHERE guild_id = ?", (guild_id,)
+        ).fetchone()[0]
+        return max(counter[0] if counter else 0, highest or 0)
 
     def _conn(self) -> sqlite3.Connection:
         return sqlite3.connect(DB_PATH)
 
-    def add(self, quote: QuoteData, source: QuoteSource, style: str, added_by: int) -> bool:
-        """True if newly added, False if the message is already in the book."""
+    def _one(self, where: str, params: tuple, order: str = "") -> BookEntry | None:
         conn = self._conn()
-        cur = conn.execute(
-            "INSERT OR IGNORE INTO quote_book (guild_id, channel_id, message_id, author_id, "
-            "author_display_name, author_username, text, style, added_by, added_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                source.guild_id,
-                source.channel_id,
-                quote.message_id,
-                source.author_id,
-                quote.display_name,
-                quote.username,
-                quote.text,
-                style,
-                added_by,
-                datetime.now(timezone.utc).isoformat(),
-            ),
-        )
-        conn.commit()
+        row = conn.execute(
+            f"SELECT {_BOOK_COLUMNS} FROM quote_book WHERE {where} {order} LIMIT 1", params
+        ).fetchone()
         conn.close()
-        return cur.rowcount > 0
+        return BookEntry(*row) if row else None
+
+    def add(self, quote: QuoteData, source: QuoteSource, style: str, added_by: int) -> tuple[int, bool]:
+        """Returns (entry number, newly added?). Already-in messages keep
+        their existing number."""
+        conn = self._conn()
+        try:
+            with conn:
+                existing = conn.execute(
+                    "SELECT entry_no FROM quote_book WHERE guild_id = ? AND message_id = ?",
+                    (source.guild_id, quote.message_id),
+                ).fetchone()
+                if existing:
+                    return existing[0], False
+                entry_no = self._last_no(conn, source.guild_id) + 1
+                conn.execute(
+                    "INSERT INTO quote_book (guild_id, entry_no, channel_id, message_id, author_id, "
+                    "author_display_name, author_username, text, style, added_by, added_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        source.guild_id,
+                        entry_no,
+                        source.channel_id,
+                        quote.message_id,
+                        source.author_id,
+                        quote.display_name,
+                        quote.username,
+                        quote.text,
+                        style,
+                        added_by,
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO quote_book_counters (guild_id, last_no) VALUES (?, ?)",
+                    (source.guild_id, entry_no),
+                )
+                return entry_no, True
+        finally:
+            conn.close()
 
     def get(self, guild_id: int, message_id: int) -> BookEntry | None:
-        conn = self._conn()
-        row = conn.execute(
-            f"SELECT {_BOOK_COLUMNS} FROM quote_book WHERE guild_id = ? AND message_id = ?",
-            (guild_id, message_id),
-        ).fetchone()
-        conn.close()
-        return BookEntry(*row) if row else None
+        return self._one("guild_id = ? AND message_id = ?", (guild_id, message_id))
 
-    def random_in(self, guild_id: int) -> BookEntry | None:
+    def get_number(self, guild_id: int, entry_no: int) -> BookEntry | None:
+        return self._one("guild_id = ? AND entry_no = ?", (guild_id, entry_no))
+
+    def random_in(self, guild_id: int, author_id: int | None = None) -> BookEntry | None:
         # One row per message, so every quote is equally likely.
+        if author_id is None:
+            return self._one("guild_id = ?", (guild_id,), "ORDER BY RANDOM()")
+        return self._one("guild_id = ? AND author_id = ?", (guild_id, author_id), "ORDER BY RANDOM()")
+
+    def newest_first(self, guild_id: int) -> list[BookEntry]:
         conn = self._conn()
-        row = conn.execute(
-            f"SELECT {_BOOK_COLUMNS} FROM quote_book WHERE guild_id = ? ORDER BY RANDOM() LIMIT 1",
+        rows = conn.execute(
+            f"SELECT {_BOOK_COLUMNS} FROM quote_book WHERE guild_id = ? ORDER BY entry_no DESC",
             (guild_id,),
-        ).fetchone()
+        ).fetchall()
         conn.close()
-        return BookEntry(*row) if row else None
+        return [BookEntry(*r) for r in rows]
+
+    def search(self, guild_id: int, typed: str, limit: int) -> list[BookEntry]:
+        """Autocomplete: match by number, author name, or text. Exact number
+        first, then newest first."""
+        typed = typed.strip()
+        number = typed.lstrip("#")
+        conn = self._conn()
+        if not typed:
+            rows = conn.execute(
+                f"SELECT {_BOOK_COLUMNS} FROM quote_book WHERE guild_id = ? ORDER BY entry_no DESC LIMIT ?",
+                (guild_id, limit),
+            ).fetchall()
+        else:
+            like = _like(typed)
+            rows = conn.execute(
+                f"SELECT {_BOOK_COLUMNS} FROM quote_book WHERE guild_id = ? AND ("
+                "CAST(entry_no AS TEXT) LIKE ? ESCAPE '\\' "
+                "OR author_display_name LIKE ? ESCAPE '\\' "
+                "OR author_username LIKE ? ESCAPE '\\' "
+                "OR text LIKE ? ESCAPE '\\') "
+                "ORDER BY CAST(entry_no AS TEXT) = ? DESC, entry_no DESC LIMIT ?",
+                (guild_id, f"{number}%" if number.isdigit() else "", like, like, like, number, limit),
+            ).fetchall()
+        conn.close()
+        return [BookEntry(*r) for r in rows]
 
     def remove(self, guild_id: int, message_id: int) -> int:
         conn = self._conn()
@@ -761,6 +865,24 @@ class QuoteStore:
 def _is_mod(user: discord.abc.User) -> bool:
     return isinstance(user, discord.Member) and any(r.id == MOD_ROLE_ID for r in user.roles)
 
+
+async def remove_from_book(interaction: discord.Interaction, store: QuoteStore, guild_id: int, message_id: int) -> bool:
+    """Delete-button rules: the quoted person, whoever added it, or a mod.
+    True if it was removed; otherwise this already told them why."""
+    entry = store.get(guild_id, message_id)
+    if entry is None:
+        await interaction.response.send_message("that one's already out of the quote book", ephemeral=True)
+        return False
+    user = interaction.user
+    if user.id not in (entry.author_id, entry.added_by) and not _is_mod(user):
+        await interaction.response.send_message("that one's not yours to delete 👀", ephemeral=True)
+        return False
+    store.remove(guild_id, message_id)
+    return True
+
+
+BOOK_EMPTY = "the quote book's empty. hit 📖 Quote Book under a quote to start it"
+REMOVED = "gone, took #{} out of the quote book 🗑️"
 
 # ============================================
 # Buttons
@@ -848,7 +970,7 @@ class QuoteView(discord.ui.View):
     async def switch(self, interaction: discord.Interaction, key: str) -> None:
         if interaction.user.id != self.invoker_id:
             await interaction.response.send_message(
-                "only whoever made this one can restyle it. run `=quote` yourself!", ephemeral=True
+                "only whoever ran this can restyle it. run /quote yourself!", ephemeral=True
             )
             return
         await interaction.response.defer()
@@ -873,29 +995,108 @@ class QuoteView(discord.ui.View):
 
     async def add_to_book(self, interaction: discord.Interaction) -> None:
         # Goes in the server's book in whatever style is showing right now.
-        if self.store.add(self.quote, self.source, self.current, interaction.user.id):
-            text = "added to the quote book 📖"
+        entry_no, added = self.store.add(self.quote, self.source, self.current, interaction.user.id)
+        if added:
+            text = f"added to the quote book as #{entry_no} 📖"
         else:
-            text = "that one's already in the quote book"
+            text = f"that one's already in the quote book as #{entry_no}"
         await interaction.response.send_message(text, ephemeral=True)
 
     async def delete(self, interaction: discord.Interaction) -> None:
         entry = self.store.get(self.source.guild_id, self.quote.message_id)
-        if entry is None:
-            await interaction.response.send_message("that one's already out of the quote book", ephemeral=True)
+        if not await remove_from_book(interaction, self.store, self.source.guild_id, self.quote.message_id):
             return
-        user = interaction.user
-        if user.id not in (entry.author_id, entry.added_by) and not _is_mod(user):
-            await interaction.response.send_message("that one's not yours to delete 👀", ephemeral=True)
-            return
-        self.store.remove(entry.guild_id, entry.message_id)
-        await interaction.response.send_message("gone, took it out of the quote book 🗑️", ephemeral=True)
+        await interaction.response.send_message(REMOVED.format(entry.entry_no), ephemeral=True)
         # Take the posted image down too.
         self.stop()
         try:
             await interaction.message.delete()
         except (discord.HTTPException, AttributeError):
             pass
+
+    async def on_timeout(self) -> None:
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(view=None)
+        except discord.HTTPException:
+            pass
+
+
+class BookPagerView(discord.ui.View):
+    """`quotebook` with no argument: the server's book, newest first, one
+    quote per page. Only whoever ran it can flip; delete follows the usual
+    quoted person / adder / mod rules."""
+
+    def __init__(self, cog: "QuoteCog", guild: discord.Guild, owner_id: int, entries: list[BookEntry]):
+        super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
+        self.cog = cog
+        self.guild = guild
+        self.owner_id = owner_id
+        self.entries = entries
+        self.index = 0
+        self.message: discord.Message | None = None
+        self._lock = asyncio.Lock()
+        self._sync_buttons()
+
+    def page_text(self) -> str:
+        return f"#{self.entries[self.index].entry_no} · {self.index + 1}/{len(self.entries)}"
+
+    def _sync_buttons(self) -> None:
+        self.prev_button.disabled = self.index <= 0
+        self.next_button.disabled = self.index >= len(self.entries) - 1
+
+    async def render_current(self) -> Rendered:
+        entry = self.entries[self.index]
+        quote = entry.to_quote()
+        size = STYLES[entry.render_style].avatar_size
+        if size is not None:
+            asset = await self.cog.avatar_asset_for(self.guild, entry.author_id)
+            quote = replace(quote, avatar=await fetch_avatar(asset, size))
+        return await render_file(entry.render_style, quote)
+
+    async def _show(self, interaction: discord.Interaction) -> None:
+        if not self.entries:
+            self.stop()
+            await interaction.edit_original_response(content="the quote book's empty now", attachments=[], view=None)
+            return
+        self.index = max(0, min(self.index, len(self.entries) - 1))
+        self._sync_buttons()
+        try:
+            rendered = await self.render_current()
+        except Exception:
+            log.exception("quote book render failed (entry %s)", self.entries[self.index].id)
+            await interaction.followup.send("couldn't draw that one, sorry", ephemeral=True)
+            return
+        await interaction.edit_original_response(content=self.page_text(), attachments=[rendered.file], view=self)
+
+    async def _turn(self, interaction: discord.Interaction, step: int) -> None:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("run /quotebook yourself to flip through it!", ephemeral=True)
+            return
+        await interaction.response.defer()
+        async with self._lock:
+            self.index += step
+            await self._show(interaction)
+
+    @discord.ui.button(emoji="◀️", style=discord.ButtonStyle.secondary)
+    async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._turn(interaction, -1)
+
+    @discord.ui.button(emoji="▶️", style=discord.ButtonStyle.secondary)
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._turn(interaction, 1)
+
+    @discord.ui.button(label="Delete", emoji="🗑️", style=discord.ButtonStyle.danger)
+    async def delete_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        async with self._lock:
+            entry = self.entries[self.index]
+            if not await remove_from_book(interaction, self.cog.store, entry.guild_id, entry.message_id):
+                return
+            self.entries = [e for e in self.entries if e.message_id != entry.message_id]
+            await interaction.response.defer()
+            await interaction.followup.send(REMOVED.format(entry.entry_no), ephemeral=True)
+            await self._show(interaction)
 
     async def on_timeout(self) -> None:
         if self.message is None:
@@ -1045,20 +1246,33 @@ class QuoteCog(commands.Cog):
         view.message = await ctx.send(file=rendered.file, view=view)
         _log_timings(DEFAULT_STYLE, styled, avatar, rendered, (time.perf_counter() - t0) * 1000)
 
-    # Plain `=quotes` (and `=quotes random`, the extra word is ignored) and
-    # `/quotes random` all land here via the group's fallback.
-    @commands.hybrid_group(
-        name="quotes", fallback="random", invoke_without_command=True,
-        description="Post a random quote from this server's quote book",
-    )
-    @commands.guild_only()
-    async def quotes(self, ctx: commands.Context):
-        await ctx.defer()
-        entry = self.store.random_in(ctx.guild.id)
+    async def _pick_entry(self, ctx: commands.Context, arg: str) -> BookEntry:
+        """`random`, an entry number (`12` / `#12`), or a member (random quote by them)."""
+        if self.store.random_in(ctx.guild.id) is None:
+            raise QuoteError(BOOK_EMPTY)
+        if arg.lower() in ("random", "🎲 random", "🎲"):
+            entry = self.store.random_in(ctx.guild.id)
+            assert entry is not None
+            return entry
+        number = arg.lstrip("#")
+        if number.isdigit():
+            entry = self.store.get_number(ctx.guild.id, int(number))
+            if entry is None:
+                raise QuoteError(f"there's no #{number} in the quote book")
+            return entry
+        try:
+            user = await commands.MemberConverter().convert(ctx, arg)
+        except commands.BadArgument:
+            try:
+                user = await commands.UserConverter().convert(ctx, arg)
+            except commands.BadArgument:
+                raise QuoteError("not sure what that is. try `random`, a number like `12`, or @someone")
+        entry = self.store.random_in(ctx.guild.id, user.id)
         if entry is None:
-            await self._fail(ctx, "the quote book's empty. hit 📖 Quote Book under a quote to start it")
-            return
+            raise QuoteError(f"no quotes from {user.display_name} in the book yet")
+        return entry
 
+    async def _post_entry(self, ctx: commands.Context, entry: BookEntry) -> None:
         asset = await self.avatar_asset_for(ctx.guild, entry.author_id)
         view = QuoteView(
             entry.to_quote(), entry.render_style, asset, entry.to_source(), self.store,
@@ -1068,14 +1282,53 @@ class QuoteCog(commands.Cog):
             styled, avatar = await view.quote_for(entry.render_style)
             rendered = await render_file(entry.render_style, styled)
         except Exception:
-            log.exception("random quote render failed (entry %s)", entry.id)
+            log.exception("quote book render failed (entry %s)", entry.id)
             view.stop()
             await self._fail(ctx, "something broke while making that, sorry. try again?")
             return
 
         t0 = time.perf_counter()
-        view.message = await ctx.send(file=rendered.file, view=view)
+        view.message = await ctx.send(f"#{entry.entry_no}", file=rendered.file, view=view)
         _log_timings(entry.render_style, styled, avatar, rendered, (time.perf_counter() - t0) * 1000)
+
+    @commands.hybrid_command(name="quotebook", description="Flip through this server's quote book, or post a quote from it")
+    @app_commands.describe(quote="Pick a quote, or 🎲 random. Leave empty to flip through the book")
+    @commands.guild_only()
+    async def quotebook(self, ctx: commands.Context, *, quote: str | None = None):
+        quote = (quote or "").strip()
+        if not quote:
+            await ctx.defer(ephemeral=True)
+            entries = self.store.newest_first(ctx.guild.id)
+            if not entries:
+                await self._fail(ctx, BOOK_EMPTY)
+                return
+            view = BookPagerView(self, ctx.guild, ctx.author.id, entries)
+            try:
+                rendered = await view.render_current()
+            except Exception:
+                log.exception("quote book render failed (entry %s)", entries[0].id)
+                view.stop()
+                await self._fail(ctx, "something broke while drawing that, sorry. try again?")
+                return
+            view.message = await ctx.send(view.page_text(), file=rendered.file, view=view, ephemeral=True)
+            return
+
+        await ctx.defer()
+        try:
+            entry = await self._pick_entry(ctx, quote)
+        except QuoteError as e:
+            await self._fail(ctx, str(e))
+            return
+        await self._post_entry(ctx, entry)
+
+    @quotebook.autocomplete("quote")
+    async def _quotebook_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        choices = [app_commands.Choice(name="🎲 random", value="random")]
+        if interaction.guild_id is None:
+            return choices
+        for entry in self.store.search(interaction.guild_id, current, limit=24):
+            choices.append(app_commands.Choice(name=entry.choice_label(), value=str(entry.entry_no)))
+        return choices
 
 
 async def setup(bot: commands.Bot):
