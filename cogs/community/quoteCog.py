@@ -8,7 +8,8 @@ import io
 import logging
 import random
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -195,6 +196,47 @@ def _gradient(stops: list[tuple[int, int, int]], diag: float = 0.6) -> Image.Ima
 # Styles
 # ============================================
 
+def _items_bounds(
+    items: list[tuple[float, float, float, ImageFont.FreeTypeFont]], dx: float, dy: float
+) -> tuple[float, float, float, float]:
+    """Box around (x, y, width, font) text runs, shifted by the shadow offset."""
+    x0 = min(x for x, _, _, _ in items)
+    y0 = min(y for _, y, _, _ in items)
+    x1 = max(x + w for x, _, w, _ in items)
+    y1 = max(y + sum(f.getmetrics()) for _, y, _, f in items)
+    return x0 + dx, y0 + dy, x1 + dx, y1 + dy
+
+
+def _paste_blurred(
+    img: Image.Image,
+    bounds: tuple[float, float, float, float],
+    radius: float,
+    paint: Callable[[ImageDraw.ImageDraw, int, int], None],
+    color: tuple[int, int, int] | None = None,
+) -> None:
+    """Blur only a padded box around `bounds` instead of a full-canvas layer.
+    The padding is wider than the blur reaches, so the result matches a
+    full-canvas blur. `paint(draw, ox, oy)` draws with coords shifted by
+    (-ox, -oy). With `color`, the blurred alpha is a mask for that color."""
+    pad = int(radius * 4) + 4
+    x0 = max(0, int(bounds[0]) - pad)
+    y0 = max(0, int(bounds[1]) - pad)
+    x1 = min(img.width, int(bounds[2]) + pad + 1)
+    y1 = min(img.height, int(bounds[3]) + pad + 1)
+    if x1 <= x0 or y1 <= y0:
+        return
+    if color is None:
+        layer = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
+        paint(ImageDraw.Draw(layer), x0, y0)
+        layer = layer.filter(ImageFilter.GaussianBlur(radius))
+        img.paste(layer, (x0, y0), layer)
+    else:
+        mask = Image.new("L", (x1 - x0, y1 - y0), 0)
+        paint(ImageDraw.Draw(mask), x0, y0)
+        mask = mask.filter(ImageFilter.GaussianBlur(radius))
+        img.paste(color, (x0, y0, x1, y1), mask)
+
+
 def _quote_block(
     img: Image.Image,
     q: QuoteData,
@@ -229,12 +271,13 @@ def _quote_block(
     items.append((cx - user_font.getlength(user) / 2, y, user, user_font, sub_color))
 
     if shadow:
-        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        sd = ImageDraw.Draw(layer)
-        for x, y, text, f, _ in items:
-            sd.text((x + 3, y + 3), text, font=f, fill=(40, 0, 30, 150))
-        layer = layer.filter(ImageFilter.GaussianBlur(4))
-        img.paste(layer, (0, 0), layer)
+        bounds = _items_bounds([(x, y, f.getlength(t), f) for x, y, t, f, _ in items], 3, 3)
+
+        def paint(sd: ImageDraw.ImageDraw, ox: int, oy: int) -> None:
+            for x, y, text, f, _ in items:
+                sd.text((x + 3 - ox, y + 3 - oy), text, font=f, fill=(40, 0, 30, 150))
+
+        _paste_blurred(img, bounds, 4, paint)
 
     draw = ImageDraw.Draw(img)
     for x, y, text, f, color in items:
@@ -249,7 +292,7 @@ def render_classic(q: QuoteData) -> Image.Image:
     return img
 
 
-SUNSET_SIZE = (1080, 1350)
+SUNSET_SIZE = (WIDTH, HEIGHT)
 SUNSET_BG = Path(__file__).resolve().parents[2] / "assets" / "quote_backgrounds" / "sunset.jpg"
 
 
@@ -304,33 +347,37 @@ def _draw_tracked(draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font
 def render_sunset(q: QuoteData) -> Image.Image:
     img = _sunset_background().copy()
     w, h = img.size
-    max_w = w - 2 * 120
+    max_w = w - 2 * 150
+    # The bright horizon starts around y=320, so the whole block has to fit
+    # in the sky between TOP and BOTTOM.
+    TOP, BOTTOM = 40, 300
+    max_quote_h = (BOTTOM - TOP) - 70  # leave room for the gap + name
 
     quote = f"“{q.text.upper()}”"
     font = lines = None
-    for size in range(68, 25, -2):
+    for size in range(50, 17, -2):
         font = _font(SANS_BOLD, size)
         tracking = size * 0.12
         lh = _line_height(font, 1.3)
         lines = _tracked_wrap(quote, font, tracking, max_w)
-        if len(lines) * lh <= 620:
+        if len(lines) * lh <= max_quote_h:
             break
     else:
-        keep = max(1, 620 // lh)
+        keep = max(1, max_quote_h // lh)
         if len(lines) > keep:
             lines = lines[:keep]
             lines[-1] = _tracked_ellipsize(lines[-1] + "…", font, tracking, max_w)
 
-    name_size = max(22, min(34, int(font.size * 0.6)))
+    name_size = max(16, min(24, int(font.size * 0.55)))
     name_tracking = name_size * 0.3
     name_font = _font(SANS_BOLD, name_size)
     name = _tracked_ellipsize(q.display_name.upper(), name_font, name_tracking, max_w)
     name_h = _line_height(name_font, 1.2)
 
-    gap = 56
+    gap = max(18, int(font.size * 0.6))
     total = len(lines) * lh + gap + name_h
-    # Upper-middle: centered around y=540, kept clear of the top edge.
-    y = max(120, 540 - total / 2)
+    # Centered around y=165, but never above TOP or spilling past BOTTOM.
+    y = max(TOP, min(165 - total / 2, BOTTOM - total))
 
     items = []
     for line in lines:
@@ -339,12 +386,13 @@ def render_sunset(q: QuoteData) -> Image.Image:
     y += gap
     items.append((w / 2 - _tracked_width(name, name_font, name_tracking) / 2, y, name, name_font, name_tracking))
 
-    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shadow)
-    for x, y, text, f, tr in items:
-        _draw_tracked(sd, x, y + 4, text, f, tr, (0, 0, 0, 170))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(max(6, font.size // 6)))
-    img.paste(shadow, (0, 0), shadow)
+    bounds = _items_bounds([(x, y, _tracked_width(t, f, tr), f) for x, y, t, f, tr in items], 0, 4)
+
+    def paint(sd: ImageDraw.ImageDraw, ox: int, oy: int) -> None:
+        for x, y, text, f, tr in items:
+            _draw_tracked(sd, x - ox, y + 4 - oy, text, f, tr, (0, 0, 0, 170))
+
+    _paste_blurred(img, bounds, max(6, font.size // 6), paint)
 
     draw = ImageDraw.Draw(img)
     for x, y, text, f, tr in items:
@@ -381,9 +429,18 @@ def render_last_words(q: QuoteData) -> Image.Image:
         return mask
 
     stone_mask = stone_shape()
-    img.paste((0, 0, 0), (0, 0, WIDTH, HEIGHT), stone_shape(14, 8).filter(ImageFilter.GaussianBlur(14)))
-    edge = stone_mask.filter(ImageFilter.MaxFilter(7))
-    img.paste((70, 72, 78), (0, 0, WIDTH, HEIGHT), edge)
+    def stone_shadow(md: ImageDraw.ImageDraw, ox: int, oy: int) -> None:
+        dx, dy = 14 - ox, 8 - oy
+        md.ellipse((sx0 + dx, arch_top + dy, sx1 + dx, arch_top + 2 * (body_top - arch_top) + dy), fill=255)
+        md.rectangle((sx0 + dx, body_top + dy, sx1 + dx, bottom + dy), fill=255)
+
+    _paste_blurred(img, (sx0 + 14, arch_top + 8, sx1 + 14, bottom + 8), 14, stone_shadow, color=(0, 0, 0))
+    # MaxFilter(7) only reaches 3px, so filtering a padded box around the
+    # stone gives the same outline as filtering the whole canvas.
+    ex0, ey0 = max(0, sx0 - 8), max(0, arch_top - 8)
+    ex1, ey1 = min(WIDTH, sx1 + 9), min(HEIGHT, bottom + 9)
+    edge = stone_mask.crop((ex0, ey0, ex1, ey1)).filter(ImageFilter.MaxFilter(7))
+    img.paste((70, 72, 78), (ex0, ey0, ex1, ey1), edge)
     stone_fill = Image.new("RGB", img.size)
     sd = ImageDraw.Draw(stone_fill)
     for y in range(arch_top, bottom + 1):
@@ -470,28 +527,57 @@ class Style:
     label: str
     emoji: str
     render: Callable[[QuoteData], Image.Image]
+    avatar_size: int | None = None  # None = style doesn't draw the avatar
 
 
 STYLES: dict[str, Style] = {
-    "classic": Style("Classic", "🖤", render_classic),
+    "classic": Style("Classic", "🖤", render_classic, avatar_size=512),
     "sunset": Style("Sunset", "🌅", render_sunset),
     "lastwords": Style("Last words", "🪦", render_last_words),
-    "greentext": Style("Greentext", "🟩", render_greentext),
+    "greentext": Style("Greentext", "🟩", render_greentext, avatar_size=256),
 }
 DEFAULT_STYLE = "classic"
 
 
-def render_png(style: str, q: QuoteData) -> bytes:
+@dataclass
+class Rendered:
+    file: discord.File
+    render_ms: float
+    encode_ms: float
+
+
+def render_bytes(style: str, q: QuoteData) -> tuple[bytes, str, float, float]:
+    """Render + encode. Returns (data, filename, render_ms, encode_ms)."""
+    t0 = time.perf_counter()
     img = STYLES[style].render(q)
+    t1 = time.perf_counter()
     buf = io.BytesIO()
-    # optimize takes ~3s on Sunset's photo background for ~4% savings, so skip it there.
-    img.save(buf, format="PNG", optimize=style != "sunset")
-    return buf.getvalue()
+    if style == "sunset":
+        # Photo background: JPEG is way smaller and faster than PNG here.
+        img.save(buf, format="JPEG", quality=90)
+        filename = "quote.jpg"
+    else:
+        img.save(buf, format="PNG", optimize=False, compress_level=1)
+        filename = "quote.png"
+    t2 = time.perf_counter()
+    return buf.getvalue(), filename, (t1 - t0) * 1000, (t2 - t1) * 1000
 
 
-async def render_file(style: str, q: QuoteData) -> discord.File:
-    data = await asyncio.to_thread(render_png, style, q)
-    return discord.File(io.BytesIO(data), filename="quote.png")
+async def render_file(style: str, q: QuoteData) -> Rendered:
+    data, filename, render_ms, encode_ms = await asyncio.to_thread(render_bytes, style, q)
+    return Rendered(discord.File(io.BytesIO(data), filename=filename), render_ms, encode_ms)
+
+
+def _log_timings(style: str, q: QuoteData, avatar: str, r: Rendered, send_ms: float) -> None:
+    log.debug(
+        "quote %s style=%s avatar=%s render=%.0fms encode=%.0fms send=%.0fms",
+        q.message_id,
+        style,
+        avatar,
+        r.render_ms,
+        r.encode_ms,
+        send_ms,
+    )
 
 
 # ============================================
@@ -509,15 +595,35 @@ class StyleButton(discord.ui.Button["QuoteView"]):
 
 
 class QuoteView(discord.ui.View):
-    def __init__(self, quote: QuoteData, current: str):
+    def __init__(self, quote: QuoteData, current: str, avatar_asset: discord.Asset):
         super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
         self.quote = quote
         self.current = current
+        self.avatar_asset = avatar_asset
+        # Avatar bytes per size, fetched at most once each, so switching
+        # styles never re-downloads.
+        self._avatars: dict[int, bytes | None] = {}
         self.message: discord.Message | None = None
         self._lock = asyncio.Lock()
         for key, style in STYLES.items():
             self.add_item(StyleButton(key, style))
         self._sync_buttons()
+
+    async def quote_for(self, style: str) -> tuple[QuoteData, str]:
+        """Quote data with the avatar size this style wants, plus a label
+        for the timing log (fetch time, "cached", or "none")."""
+        size = STYLES[style].avatar_size
+        if size is None:
+            return self.quote, "none"
+        label = "cached"
+        if size not in self._avatars:
+            t0 = time.perf_counter()
+            try:
+                self._avatars[size] = await self.avatar_asset.replace(format="png", size=size).read()
+            except (discord.HTTPException, ValueError):
+                self._avatars[size] = None
+            label = f"{(time.perf_counter() - t0) * 1000:.0f}ms"
+        return replace(self.quote, avatar=self._avatars[size]), label
 
     def _sync_buttons(self) -> None:
         for item in self.children:
@@ -532,17 +638,20 @@ class QuoteView(discord.ui.View):
             if key == self.current:
                 return
             try:
-                file = await render_file(key, self.quote)
+                quote, avatar = await self.quote_for(key)
+                rendered = await render_file(key, quote)
             except Exception:
                 log.exception("quote re-render failed (style=%s)", key)
                 await interaction.followup.send("couldn't redo that one, sorry. try another style?", ephemeral=True)
                 return
             self.current = key
             self._sync_buttons()
+            t0 = time.perf_counter()
             try:
-                await interaction.edit_original_response(attachments=[file], view=self)
+                await interaction.edit_original_response(attachments=[rendered.file], view=self)
             except discord.HTTPException:
                 log.warning("couldn't edit quote message", exc_info=True)
+            _log_timings(key, quote, avatar, rendered, (time.perf_counter() - t0) * 1000)
 
     async def on_timeout(self) -> None:
         if self.message is None:
@@ -615,7 +724,9 @@ class QuoteCog(commands.Cog):
         except discord.HTTPException:
             raise QuoteError("couldn't grab the message you replied to, maybe it got deleted?")
 
-    async def _build_quote(self, ctx: commands.Context, target: discord.Message) -> QuoteData:
+    async def _build_quote(self, ctx: commands.Context, target: discord.Message) -> tuple[QuoteData, discord.Asset]:
+        """Returns the quote data (no avatar yet) plus the avatar asset; the
+        view fetches the avatar at whatever size each style needs."""
         text = prepare_text(target.clean_content)
         if not text:
             raise QuoteError("there's no text in that message to quote lol")
@@ -624,19 +735,14 @@ class QuoteCog(commands.Cog):
         if ctx.guild is not None and not isinstance(author, discord.Member):
             author = ctx.guild.get_member(author.id) or author
 
-        try:
-            avatar = await author.display_avatar.replace(format="png", size=512).read()
-        except (discord.HTTPException, ValueError):
-            avatar = None
-
         return QuoteData(
             text=text,
             display_name=author.display_name,
             username=author.name,
-            avatar=avatar,
+            avatar=None,
             created_at=target.created_at,
             message_id=target.id,
-        )
+        ), author.display_avatar
 
     async def _fail(self, ctx: commands.Context, text: str) -> None:
         interaction = ctx.interaction
@@ -658,20 +764,24 @@ class QuoteCog(commands.Cog):
         await ctx.defer()
         try:
             target = await self._find_target(ctx, message)
-            quote = await self._build_quote(ctx, target)
+            quote, avatar_asset = await self._build_quote(ctx, target)
         except QuoteError as e:
             await self._fail(ctx, str(e))
             return
 
+        view = QuoteView(quote, DEFAULT_STYLE, avatar_asset)
         try:
-            file = await render_file(DEFAULT_STYLE, quote)
+            styled, avatar = await view.quote_for(DEFAULT_STYLE)
+            rendered = await render_file(DEFAULT_STYLE, styled)
         except Exception:
             log.exception("quote render failed for message %s", quote.message_id)
+            view.stop()
             await self._fail(ctx, "something broke while making that, sorry. try again?")
             return
 
-        view = QuoteView(quote, DEFAULT_STYLE)
-        view.message = await ctx.send(file=file, view=view)
+        t0 = time.perf_counter()
+        view.message = await ctx.send(file=rendered.file, view=view)
+        _log_timings(DEFAULT_STYLE, styled, avatar, rendered, (time.perf_counter() - t0) * 1000)
 
 
 async def setup(bot: commands.Bot):
