@@ -249,10 +249,106 @@ def render_classic(q: QuoteData) -> Image.Image:
     return img
 
 
+SUNSET_SIZE = (1080, 1350)
+SUNSET_BG = Path(__file__).resolve().parents[2] / "assets" / "quote_backgrounds" / "sunset.jpg"
+
+
+@lru_cache(maxsize=1)
+def _sunset_background() -> Image.Image:
+    with Image.open(SUNSET_BG) as im:
+        return im.convert("RGB")
+
+
+def _tracked_width(text: str, font: ImageFont.FreeTypeFont, tracking: float) -> float:
+    if not text:
+        return 0.0
+    return sum(font.getlength(ch) for ch in text) + tracking * (len(text) - 1)
+
+
+def _tracked_ellipsize(text: str, font: ImageFont.FreeTypeFont, tracking: float, max_w: float) -> str:
+    if _tracked_width(text, font, tracking) <= max_w:
+        return text
+    while text and _tracked_width(text + "…", font, tracking) > max_w:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
+def _tracked_wrap(text: str, font: ImageFont.FreeTypeFont, tracking: float, max_w: float) -> list[str]:
+    lines: list[str] = []
+    for para in text.split("\n"):
+        current = ""
+        for word in para.split(" "):
+            candidate = f"{current} {word}" if current else word
+            if _tracked_width(candidate, font, tracking) <= max_w:
+                current = candidate
+                continue
+            if current:
+                lines.append(current)
+            while _tracked_width(word, font, tracking) > max_w:
+                cut = len(word)
+                while cut > 1 and _tracked_width(word[:cut], font, tracking) > max_w:
+                    cut -= 1
+                lines.append(word[:cut])
+                word = word[cut:]
+            current = word
+        lines.append(current)
+    return lines
+
+
+def _draw_tracked(draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font: ImageFont.FreeTypeFont, tracking: float, fill) -> None:
+    for ch in text:
+        draw.text((x, y), ch, font=font, fill=fill)
+        x += font.getlength(ch) + tracking
+
+
 def render_sunset(q: QuoteData) -> Image.Image:
-    img = _gradient([(255, 140, 66), (255, 79, 139), (106, 48, 147)])
-    img.paste(_avatar(q, HEIGHT), (0, 0), _side_fade_mask(HEIGHT, HEIGHT, solid_until=0.25))
-    _quote_block(img, q, text_color=(255, 255, 255), sub_color=(255, 225, 240), shadow=True)
+    img = _sunset_background().copy()
+    w, h = img.size
+    max_w = w - 2 * 120
+
+    quote = f"“{q.text.upper()}”"
+    font = lines = None
+    for size in range(68, 25, -2):
+        font = _font(SANS_BOLD, size)
+        tracking = size * 0.12
+        lh = _line_height(font, 1.3)
+        lines = _tracked_wrap(quote, font, tracking, max_w)
+        if len(lines) * lh <= 620:
+            break
+    else:
+        keep = max(1, 620 // lh)
+        if len(lines) > keep:
+            lines = lines[:keep]
+            lines[-1] = _tracked_ellipsize(lines[-1] + "…", font, tracking, max_w)
+
+    name_size = max(22, min(34, int(font.size * 0.6)))
+    name_tracking = name_size * 0.3
+    name_font = _font(SANS_BOLD, name_size)
+    name = _tracked_ellipsize(q.display_name.upper(), name_font, name_tracking, max_w)
+    name_h = _line_height(name_font, 1.2)
+
+    gap = 56
+    total = len(lines) * lh + gap + name_h
+    # Upper-middle: centered around y=540, kept clear of the top edge.
+    y = max(120, 540 - total / 2)
+
+    items = []
+    for line in lines:
+        items.append((w / 2 - _tracked_width(line, font, tracking) / 2, y, line, font, tracking))
+        y += lh
+    y += gap
+    items.append((w / 2 - _tracked_width(name, name_font, name_tracking) / 2, y, name, name_font, name_tracking))
+
+    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    for x, y, text, f, tr in items:
+        _draw_tracked(sd, x, y + 4, text, f, tr, (0, 0, 0, 170))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(max(6, font.size // 6)))
+    img.paste(shadow, (0, 0), shadow)
+
+    draw = ImageDraw.Draw(img)
+    for x, y, text, f, tr in items:
+        _draw_tracked(draw, x, y, text, f, tr, (255, 255, 255))
     return img
 
 
@@ -388,7 +484,8 @@ DEFAULT_STYLE = "classic"
 def render_png(style: str, q: QuoteData) -> bytes:
     img = STYLES[style].render(q)
     buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
+    # optimize takes ~3s on Sunset's photo background for ~4% savings, so skip it there.
+    img.save(buf, format="PNG", optimize=style != "sunset")
     return buf.getvalue()
 
 
