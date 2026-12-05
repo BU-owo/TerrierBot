@@ -597,19 +597,19 @@ async def fetch_avatar(asset: discord.Asset | None, size: int) -> bytes | None:
 
 
 # ============================================
-# Saved quotes (SQLite, same setup as warningsCog's warnings.db)
+# Quote book (SQLite, same setup as warningsCog's warnings.db)
 # ============================================
 
 @dataclass(frozen=True)
 class QuoteSource:
-    """Where a quote came from, needed to save it."""
+    """Where a quote came from, needed to add it to the book."""
     guild_id: int
     channel_id: int
     author_id: int
 
 
 @dataclass(frozen=True)
-class SavedQuote:
+class BookEntry:
     id: int
     guild_id: int
     channel_id: int
@@ -619,8 +619,8 @@ class SavedQuote:
     author_username: str
     text: str
     style: str
-    saver_id: int
-    saved_at: str
+    added_by: int
+    added_at: str
 
     @property
     def render_style(self) -> str:
@@ -640,9 +640,9 @@ class SavedQuote:
         return QuoteSource(self.guild_id, self.channel_id, self.author_id)
 
 
-_SAVED_COLUMNS = (
+_BOOK_COLUMNS = (
     "id, guild_id, channel_id, message_id, author_id, author_display_name, "
-    "author_username, text, style, saver_id, saved_at"
+    "author_username, text, style, added_by, added_at"
 )
 
 
@@ -655,7 +655,7 @@ class QuoteStore:
         conn = sqlite3.connect(DB_PATH)
         conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS saved_quotes (
+            CREATE TABLE IF NOT EXISTS quote_book (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 guild_id INTEGER NOT NULL,
                 channel_id INTEGER NOT NULL,
@@ -665,27 +665,52 @@ class QuoteStore:
                 author_username TEXT NOT NULL,
                 text TEXT NOT NULL,
                 style TEXT NOT NULL,
-                saver_id INTEGER NOT NULL,
-                saved_at TEXT NOT NULL,
-                UNIQUE (message_id, saver_id)
+                added_by INTEGER NOT NULL,
+                added_at TEXT NOT NULL,
+                UNIQUE (guild_id, message_id)
             )
             """
         )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_saved_quotes_guild_saver ON saved_quotes (guild_id, saver_id)"
-        )
         conn.commit()
+
+        # Migration from the old per-person saves (saved_quotes): keep the
+        # earliest save of each message, with its saver as who added it. The
+        # old table is renamed rather than dropped so nothing is lost, and the
+        # rename means this only ever runs once.
+        has_old = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'saved_quotes'"
+        ).fetchone()
+        if has_old:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO quote_book (guild_id, channel_id, message_id, author_id,
+                        author_display_name, author_username, text, style, added_by, added_at)
+                    SELECT guild_id, channel_id, message_id, author_id, author_display_name,
+                        author_username, text, style, saver_id, saved_at
+                    FROM (
+                        SELECT *, ROW_NUMBER() OVER (
+                            PARTITION BY guild_id, message_id ORDER BY saved_at, id
+                        ) AS rn
+                        FROM saved_quotes
+                    )
+                    WHERE rn = 1
+                    ORDER BY saved_at, id
+                    """
+                )
+                conn.execute("DROP INDEX IF EXISTS idx_saved_quotes_guild_saver")
+                conn.execute("ALTER TABLE saved_quotes RENAME TO saved_quotes_premigration")
         conn.close()
 
     def _conn(self) -> sqlite3.Connection:
         return sqlite3.connect(DB_PATH)
 
-    def save(self, quote: QuoteData, source: QuoteSource, style: str, saver_id: int) -> bool:
-        """True if newly saved, False if this person already saved it."""
+    def add(self, quote: QuoteData, source: QuoteSource, style: str, added_by: int) -> bool:
+        """True if newly added, False if the message is already in the book."""
         conn = self._conn()
         cur = conn.execute(
-            "INSERT OR IGNORE INTO saved_quotes (guild_id, channel_id, message_id, author_id, "
-            "author_display_name, author_username, text, style, saver_id, saved_at) "
+            "INSERT OR IGNORE INTO quote_book (guild_id, channel_id, message_id, author_id, "
+            "author_display_name, author_username, text, style, added_by, added_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 source.guild_id,
@@ -696,7 +721,7 @@ class QuoteStore:
                 quote.username,
                 quote.text,
                 style,
-                saver_id,
+                added_by,
                 datetime.now(timezone.utc).isoformat(),
             ),
         )
@@ -704,39 +729,29 @@ class QuoteStore:
         conn.close()
         return cur.rowcount > 0
 
-    def saved_by(self, guild_id: int, saver_id: int) -> list[SavedQuote]:
-        conn = self._conn()
-        rows = conn.execute(
-            f"SELECT {_SAVED_COLUMNS} FROM saved_quotes WHERE guild_id = ? AND saver_id = ? "
-            "ORDER BY saved_at DESC, id DESC",
-            (guild_id, saver_id),
-        ).fetchall()
-        conn.close()
-        return [SavedQuote(*r) for r in rows]
-
-    def random_in(self, guild_id: int) -> SavedQuote | None:
+    def get(self, guild_id: int, message_id: int) -> BookEntry | None:
         conn = self._conn()
         row = conn.execute(
-            f"SELECT {_SAVED_COLUMNS} FROM saved_quotes WHERE guild_id = ? ORDER BY RANDOM() LIMIT 1",
+            f"SELECT {_BOOK_COLUMNS} FROM quote_book WHERE guild_id = ? AND message_id = ?",
+            (guild_id, message_id),
+        ).fetchone()
+        conn.close()
+        return BookEntry(*row) if row else None
+
+    def random_in(self, guild_id: int) -> BookEntry | None:
+        # One row per message, so every quote is equally likely.
+        conn = self._conn()
+        row = conn.execute(
+            f"SELECT {_BOOK_COLUMNS} FROM quote_book WHERE guild_id = ? ORDER BY RANDOM() LIMIT 1",
             (guild_id,),
         ).fetchone()
         conn.close()
-        return SavedQuote(*row) if row else None
+        return BookEntry(*row) if row else None
 
-    def delete_all(self, guild_id: int, message_id: int) -> int:
+    def remove(self, guild_id: int, message_id: int) -> int:
         conn = self._conn()
         cur = conn.execute(
-            "DELETE FROM saved_quotes WHERE guild_id = ? AND message_id = ?", (guild_id, message_id)
-        )
-        conn.commit()
-        conn.close()
-        return cur.rowcount
-
-    def delete_one(self, guild_id: int, message_id: int, saver_id: int) -> int:
-        conn = self._conn()
-        cur = conn.execute(
-            "DELETE FROM saved_quotes WHERE guild_id = ? AND message_id = ? AND saver_id = ?",
-            (guild_id, message_id, saver_id),
+            "DELETE FROM quote_book WHERE guild_id = ? AND message_id = ?", (guild_id, message_id)
         )
         conn.commit()
         conn.close()
@@ -745,30 +760,6 @@ class QuoteStore:
 
 def _is_mod(user: discord.abc.User) -> bool:
     return isinstance(user, discord.Member) and any(r.id == MOD_ROLE_ID for r in user.roles)
-
-
-async def delete_saved(
-    interaction: discord.Interaction, store: QuoteStore, guild_id: int, message_id: int, author_id: int
-) -> str | None:
-    """Delete-button permissions. Author or mod: every save of the message
-    goes. Saver: just their own save. Returns "all", "mine", or None (in
-    which case this already told them why)."""
-    user = interaction.user
-    if user.id == author_id or _is_mod(user):
-        if store.delete_all(guild_id, message_id):
-            return "all"
-        await interaction.response.send_message("that one's already gone", ephemeral=True)
-        return None
-    if store.delete_one(guild_id, message_id, user.id):
-        return "mine"
-    await interaction.response.send_message("that one's not yours to delete 👀", ephemeral=True)
-    return None
-
-
-DELETE_DONE = {
-    "all": "gone, deleted it for everyone 🗑️",
-    "mine": "removed it from your saved quotes",
-}
 
 
 # ============================================
@@ -785,13 +776,13 @@ class StyleButton(discord.ui.Button["QuoteView"]):
         await self.view.switch(interaction, self.key)
 
 
-class SaveButton(discord.ui.Button["QuoteView"]):
+class QuoteBookButton(discord.ui.Button["QuoteView"]):
     def __init__(self) -> None:
-        super().__init__(label="Save", emoji="⭐", style=discord.ButtonStyle.success, row=0)
+        super().__init__(label="Quote Book", emoji="📖", style=discord.ButtonStyle.success, row=0)
 
     async def callback(self, interaction: discord.Interaction) -> None:
         assert self.view is not None
-        await self.view.save(interaction)
+        await self.view.add_to_book(interaction)
 
 
 class DeleteButton(discord.ui.Button["QuoteView"]):
@@ -811,6 +802,7 @@ class QuoteView(discord.ui.View):
         avatar_asset: discord.Asset | None,
         source: QuoteSource,
         store: QuoteStore,
+        invoker_id: int,
         deletable: bool = False,
     ):
         super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
@@ -819,6 +811,8 @@ class QuoteView(discord.ui.View):
         self.avatar_asset = avatar_asset
         self.source = source
         self.store = store
+        # Only whoever ran the command can restyle; the book button is open to all.
+        self.invoker_id = invoker_id
         # Avatar bytes per size, fetched at most once each, so switching
         # styles never re-downloads.
         self._avatars: dict[int, bytes | None] = {}
@@ -826,7 +820,7 @@ class QuoteView(discord.ui.View):
         self._lock = asyncio.Lock()
         for key, style in STYLES.items():
             self.add_item(StyleButton(key, style))
-        self.add_item(SaveButton())
+        self.add_item(QuoteBookButton())
         if deletable:
             self.add_item(DeleteButton())
         self._sync_buttons()
@@ -852,6 +846,11 @@ class QuoteView(discord.ui.View):
                 item.style = discord.ButtonStyle.primary if active else discord.ButtonStyle.secondary
 
     async def switch(self, interaction: discord.Interaction, key: str) -> None:
+        if interaction.user.id != self.invoker_id:
+            await interaction.response.send_message(
+                "only whoever made this one can restyle it. run `=quote` yourself!", ephemeral=True
+            )
+            return
         await interaction.response.defer()
         async with self._lock:
             if key == self.current:
@@ -872,117 +871,31 @@ class QuoteView(discord.ui.View):
                 log.warning("couldn't edit quote message", exc_info=True)
             _log_timings(key, quote, avatar, rendered, (time.perf_counter() - t0) * 1000)
 
-    async def save(self, interaction: discord.Interaction) -> None:
-        # Saved for whoever tapped, in whatever style is showing right now.
-        if self.store.save(self.quote, self.source, self.current, interaction.user.id):
-            text = "saved! find it later with `=quotes`"
+    async def add_to_book(self, interaction: discord.Interaction) -> None:
+        # Goes in the server's book in whatever style is showing right now.
+        if self.store.add(self.quote, self.source, self.current, interaction.user.id):
+            text = "added to the quote book 📖"
         else:
-            text = "you already saved this one"
+            text = "that one's already in the quote book"
         await interaction.response.send_message(text, ephemeral=True)
 
     async def delete(self, interaction: discord.Interaction) -> None:
-        outcome = await delete_saved(
-            interaction, self.store, self.source.guild_id, self.quote.message_id, self.source.author_id
-        )
-        if outcome is None:
+        entry = self.store.get(self.source.guild_id, self.quote.message_id)
+        if entry is None:
+            await interaction.response.send_message("that one's already out of the quote book", ephemeral=True)
             return
-        await interaction.response.send_message(DELETE_DONE[outcome], ephemeral=True)
-        if outcome == "all":
-            # Gone for everyone, so take the posted image down too.
-            self.stop()
-            try:
-                await interaction.message.delete()
-            except (discord.HTTPException, AttributeError):
-                pass
-
-    async def on_timeout(self) -> None:
-        if self.message is None:
+        user = interaction.user
+        if user.id not in (entry.author_id, entry.added_by) and not _is_mod(user):
+            await interaction.response.send_message("that one's not yours to delete 👀", ephemeral=True)
             return
+        self.store.remove(entry.guild_id, entry.message_id)
+        await interaction.response.send_message("gone, took it out of the quote book 🗑️", ephemeral=True)
+        # Take the posted image down too.
+        self.stop()
         try:
-            await self.message.edit(view=None)
-        except discord.HTTPException:
+            await interaction.message.delete()
+        except (discord.HTTPException, AttributeError):
             pass
-
-
-class SavedPagerView(discord.ui.View):
-    """`quotes saved`: one saved quote per page. Prev/next are owner-only;
-    delete follows the usual author/saver/mod rules."""
-
-    def __init__(self, cog: "QuoteCog", guild: discord.Guild, owner_id: int, rows: list[SavedQuote]):
-        super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
-        self.cog = cog
-        self.guild = guild
-        self.owner_id = owner_id
-        self.rows = rows
-        self.index = 0
-        self.message: discord.Message | None = None
-        self._lock = asyncio.Lock()
-        self._sync_buttons()
-
-    def _sync_buttons(self) -> None:
-        self.prev_button.disabled = self.index <= 0
-        self.next_button.disabled = self.index >= len(self.rows) - 1
-        self.page_button.label = f"{self.index + 1}/{len(self.rows)}"
-
-    async def render_current(self) -> Rendered:
-        row = self.rows[self.index]
-        quote = row.to_quote()
-        size = STYLES[row.render_style].avatar_size
-        if size is not None:
-            asset = await self.cog.avatar_asset_for(self.guild, row.author_id)
-            quote = replace(quote, avatar=await fetch_avatar(asset, size))
-        return await render_file(row.render_style, quote)
-
-    async def _show(self, interaction: discord.Interaction) -> None:
-        if not self.rows:
-            self.stop()
-            await interaction.edit_original_response(
-                content="no saved quotes left", attachments=[], view=None
-            )
-            return
-        self.index = max(0, min(self.index, len(self.rows) - 1))
-        self._sync_buttons()
-        try:
-            rendered = await self.render_current()
-        except Exception:
-            log.exception("saved quote render failed (row %s)", self.rows[self.index].id)
-            await interaction.followup.send("couldn't draw that one, sorry", ephemeral=True)
-            return
-        await interaction.edit_original_response(attachments=[rendered.file], view=self)
-
-    async def _turn(self, interaction: discord.Interaction, step: int) -> None:
-        if interaction.user.id != self.owner_id:
-            await interaction.response.send_message("these aren't your quotes, run `=quotes` for your own", ephemeral=True)
-            return
-        await interaction.response.defer()
-        async with self._lock:
-            self.index += step
-            await self._show(interaction)
-
-    @discord.ui.button(emoji="◀️", style=discord.ButtonStyle.secondary)
-    async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await self._turn(interaction, -1)
-
-    @discord.ui.button(label="1/1", style=discord.ButtonStyle.secondary, disabled=True)
-    async def page_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        pass
-
-    @discord.ui.button(emoji="▶️", style=discord.ButtonStyle.secondary)
-    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await self._turn(interaction, 1)
-
-    @discord.ui.button(label="Delete", emoji="🗑️", style=discord.ButtonStyle.danger)
-    async def delete_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        async with self._lock:
-            row = self.rows[self.index]
-            outcome = await delete_saved(interaction, self.cog.store, row.guild_id, row.message_id, row.author_id)
-            if outcome is None:
-                return
-            if outcome == "all" or interaction.user.id == self.owner_id:
-                self.rows = [r for r in self.rows if r.message_id != row.message_id]
-            await interaction.response.defer()
-            await interaction.followup.send(DELETE_DONE[outcome], ephemeral=True)
-            await self._show(interaction)
 
     async def on_timeout(self) -> None:
         if self.message is None:
@@ -1118,7 +1031,7 @@ class QuoteCog(commands.Cog):
             return
 
         source = QuoteSource(ctx.guild.id, target.channel.id, target.author.id)
-        view = QuoteView(quote, DEFAULT_STYLE, avatar_asset, source, self.store)
+        view = QuoteView(quote, DEFAULT_STYLE, avatar_asset, source, self.store, ctx.author.id)
         try:
             styled, avatar = await view.quote_for(DEFAULT_STYLE)
             rendered = await render_file(DEFAULT_STYLE, styled)
@@ -1132,48 +1045,37 @@ class QuoteCog(commands.Cog):
         view.message = await ctx.send(file=rendered.file, view=view)
         _log_timings(DEFAULT_STYLE, styled, avatar, rendered, (time.perf_counter() - t0) * 1000)
 
-    @commands.hybrid_group(name="quotes", fallback="saved", invoke_without_command=True, description="Page through your saved quotes")
+    # Plain `=quotes` (and `=quotes random`, the extra word is ignored) and
+    # `/quotes random` all land here via the group's fallback.
+    @commands.hybrid_group(
+        name="quotes", fallback="random", invoke_without_command=True,
+        description="Post a random quote from this server's quote book",
+    )
     @commands.guild_only()
     async def quotes(self, ctx: commands.Context):
-        await ctx.defer(ephemeral=True)
-        rows = self.store.saved_by(ctx.guild.id, ctx.author.id)
-        if not rows:
-            await ctx.send("you haven't saved any quotes here yet. hit ⭐ Save under one", ephemeral=True)
-            return
-
-        view = SavedPagerView(self, ctx.guild, ctx.author.id, rows)
-        try:
-            rendered = await view.render_current()
-        except Exception:
-            log.exception("saved quote render failed (row %s)", rows[0].id)
-            view.stop()
-            await ctx.send("something broke while drawing that, sorry. try again?", ephemeral=True)
-            return
-        view.message = await ctx.send(file=rendered.file, view=view, ephemeral=True)
-
-    @quotes.command(name="random", description="Post a random saved quote from this server")
-    @commands.guild_only()
-    async def quotes_random(self, ctx: commands.Context):
         await ctx.defer()
-        row = self.store.random_in(ctx.guild.id)
-        if row is None:
-            await self._fail(ctx, "nobody's saved any quotes here yet")
+        entry = self.store.random_in(ctx.guild.id)
+        if entry is None:
+            await self._fail(ctx, "the quote book's empty. hit 📖 Quote Book under a quote to start it")
             return
 
-        asset = await self.avatar_asset_for(ctx.guild, row.author_id)
-        view = QuoteView(row.to_quote(), row.render_style, asset, row.to_source(), self.store, deletable=True)
+        asset = await self.avatar_asset_for(ctx.guild, entry.author_id)
+        view = QuoteView(
+            entry.to_quote(), entry.render_style, asset, entry.to_source(), self.store,
+            ctx.author.id, deletable=True,
+        )
         try:
-            styled, avatar = await view.quote_for(row.render_style)
-            rendered = await render_file(row.render_style, styled)
+            styled, avatar = await view.quote_for(entry.render_style)
+            rendered = await render_file(entry.render_style, styled)
         except Exception:
-            log.exception("random quote render failed (row %s)", row.id)
+            log.exception("random quote render failed (entry %s)", entry.id)
             view.stop()
             await self._fail(ctx, "something broke while making that, sorry. try again?")
             return
 
         t0 = time.perf_counter()
         view.message = await ctx.send(file=rendered.file, view=view)
-        _log_timings(row.render_style, styled, avatar, rendered, (time.perf_counter() - t0) * 1000)
+        _log_timings(entry.render_style, styled, avatar, rendered, (time.perf_counter() - t0) * 1000)
 
 
 async def setup(bot: commands.Bot):
