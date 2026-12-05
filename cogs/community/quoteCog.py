@@ -881,7 +881,7 @@ async def remove_from_book(interaction: discord.Interaction, store: QuoteStore, 
     return True
 
 
-BOOK_EMPTY = "the quote book's empty. hit 📖 Quote Book under a quote to start it"
+BOOK_EMPTY = "the quote book's empty. hit 📖 Add to Quote Book under a quote to start it"
 REMOVED = "gone, took #{} out of the quote book 🗑️"
 
 # ============================================
@@ -900,7 +900,7 @@ class StyleButton(discord.ui.Button["QuoteView"]):
 
 class QuoteBookButton(discord.ui.Button["QuoteView"]):
     def __init__(self) -> None:
-        super().__init__(label="Quote Book", emoji="📖", style=discord.ButtonStyle.success, row=0)
+        super().__init__(label="Add to Quote Book", emoji="📖", style=discord.ButtonStyle.success, row=0)
 
     async def callback(self, interaction: discord.Interaction) -> None:
         assert self.view is not None
@@ -1000,6 +1000,10 @@ class QuoteView(discord.ui.View):
             text = f"added to the quote book as #{entry_no} 📖"
         else:
             text = f"that one's already in the quote book as #{entry_no}"
+        text += (
+            "\nflip through the whole book with `/quotebook`, "
+            f"or pull this one up anytime with `/quotebook quote:{entry_no}`"
+        )
         await interaction.response.send_message(text, ephemeral=True)
 
     async def delete(self, interaction: discord.Interaction) -> None:
