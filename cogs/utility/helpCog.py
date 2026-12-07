@@ -60,6 +60,7 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
                 "🫘 `=bean` / `/bean` `<member> <fake rule>` — bean who is misbehaving...\n"
                 "🎁 `=advent` / `/advent` `[day]` — see an owodvent calendar gift (today's once opened, or a past day)\n"
                 "💬 `=quote` / `/quote` `[link or ID]` — quote pic of a message (or reply with `=quote`); 📖 adds it to the server book, browse with `/quotebook`\n"
+                "🪙 `=coinflip` / `/coinflip` — flip a coin, heads or tails (`=flip` works too)\n"
                 "⏰ `=reminder` / `/reminder` `<when> <message>` — ping + DM later. `<when>` = a duration (`2h`, `1d 3h`) or Eastern time (`3pm`, `tomorrow 9am`); quote it with `=` if it has spaces\n"
                 "📋 `=reminderview` / `/reminderview` — see your upcoming reminders\n"
                 "🗑️ `=remindercancel` / `/remindercancel` — pick one of your reminders to cancel"
