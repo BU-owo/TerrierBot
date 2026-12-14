@@ -150,6 +150,7 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=adventpost <day>` / `/adventpost day:` | Post a test gift for any day (0-31) right now in the test channel, bypassing the schedule. Day 0 is a reserved test day (upload captioned `0 test`). Test gifts and their reveals stay in the test channel and don't touch the real calendar (mod role required) |
 | *(no command)* owodvent calendar | Every December day, a "Click to Open Gift" embed is posted at a random time between 9 AM and 7 PM ET once chat is active (5+ messages in 10 min), or at 6:30 PM regardless. First click wins and reveals that day's picture from the upload channel; unopened gifts are reposted every 20 min, up to 3 times |
 | *(no command)* Class of 2031 welcome | When a member who joined at or after 4:00 PM EST on Dec 14, 2026 has both the Class of 2031 role and the required second role (and has finished membership screening), the bot posts "Congratulations @member! Welcome to Boston University class of 2031! 🐾 🎉" in the admits channel (once per member per bot run) |
+| *(no command)* Class of 2031 decision countdown | On Dec 14, 2026, posts a countdown embed in the admits channel every 10 minutes from 2:00 to 4:00 PM ET, each with a message and the time left (plus a live-updating Discord timestamp). After a reload, a slot missed by up to 9 minutes still posts |
 
 ### Moderation, feedback, and management
 
