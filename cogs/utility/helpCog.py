@@ -11,47 +11,85 @@ async def setup(bot: TerrierBot):
     await bot.add_cog(HelpCog(bot))
 
 
-# ── Topic pages (=help <topic>) ──────────────────────────────────────────────
-# One embed per topic, so none of this counts against the main list's
-# 1,024-characters-per-field limit. `aliases` are extra names that open the page
-# (every command in the topic, plus a couple of plurals).
+# ── Help pages ───────────────────────────────────────────────────────────────
+# `=help` posts one small home embed (a category list) with a dropdown under it.
+# Picking a category swaps the message to that category's page in place, so the
+# command never dumps a wall of text in the channel. `=help <category>` jumps
+# straight to a page. Every page is a single embed, so the 1,024-per-field limit
+# is easy to stay under.
 
 
 @dataclass(frozen=True)
-class HelpTopic:
+class HelpPage:
     slug: str
-    title: str
-    description: str
+    emoji: str
+    label: str
+    blurb: str  # one line for the home list and the dropdown (max 100 characters)
+    color: discord.Color
     fields: tuple[tuple[str, str], ...]
-    aliases: tuple[str, ...] = ()
+    description: str = ""
+    aliases: tuple[str, ...] = ()  # extra names that open the page (its commands, plurals)
 
 
-TOPICS: tuple[HelpTopic, ...] = (
-    HelpTopic(
-        slug="squadping",
-        title="📣 Squad Ping",
-        description="Pingable groups anyone can make, no roles needed. Join a squad, then ping everyone in it.",
+PAGES: tuple[HelpPage, ...] = (
+    HelpPage(
+        slug="moderation",
+        emoji="🛡️",
+        label="Moderation",
+        blurb="warnings, appeals, rules",
+        color=discord.Color.red(),
         fields=(
             (
                 "Commands",
-                "`=squadpinglist` / `/squadpinglist` `[name]` — see every squad, or who's in one\n"
-                "`=squadpingmanage` / `/squadpingmanage` `add|remove <name>` — join or leave a squad\n"
-                "`=squadping` / `/squadping` `<name>` — ping the squad\n"
-                "`=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a new squad",
-            ),
-            (
-                "Example",
-                "`=squadpingcreate boardgames weekly game night` — make a squad\n"
-                "`=squadpingmanage add boardgames` — join it\n"
-                "`=squadpinglist boardgames` — see who's in it\n"
-                "`=squadping boardgames` — ping everyone in it",
+                "🐕 `/mywarns` — see your active warnings\n"
+                "📝 `/warnappeal` — appeal one of your warnings\n"
+                "🤫 `/snitch` — send an anonymous, silent alert to the mods\n"
+                "📜 `=rule` / `/rule` `<number>` — show a server rule",
             ),
         ),
-        aliases=("squadpinglist", "squadpingmanage", "squadpingcreate", "squad", "squads"),
+        aliases=("mod", "warns", "mywarns", "warnappeal", "snitch", "rule", "rules"),
     ),
-    HelpTopic(
+    HelpPage(
+        slug="campus",
+        emoji="🎓",
+        label="Campus",
+        blurb="classes, profs, clubs, weather, emergency",
+        color=discord.Color.blue(),
+        fields=(
+            (
+                "Commands",
+                "📚 `=class` / `/class` — look up a BU course from the Bulletin\n"
+                "⭐ `=rmp` / `/rmp` — look up a professor on RateMyProfessors\n"
+                "🐾 `=club` / `/club` — search for BU clubs on Terrier Central\n"
+                "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
+                "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers",
+            ),
+        ),
+        aliases=("class", "rmp", "club", "clubs", "weather", "emergency"),
+    ),
+    HelpPage(
+        slug="mbta",
+        emoji="🚋",
+        label="MBTA",
+        blurb="Green Line times + the fun trains",
+        color=discord.Color.green(),
+        fields=(
+            (
+                "Commands",
+                "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
+                "🌈 `=mbtgay` / `/mbtgay` — track down the MBTA Pride Train\n"
+                "🍔 `=mburgta` / `/mburgta` — track down the MBTA Burger Train\n"
+                "🍺 `=mbeerta` / `/mbeerta` — track down the MBTA Guinness Train",
+            ),
+        ),
+        aliases=("mbtgay", "mburgta", "mbeerta", "train", "trains"),
+    ),
+    HelpPage(
         slug="dining",
-        title="🍽️ Dining",
+        emoji="🍽️",
+        label="Dining",
+        blurb="menus, hours, what's open",
+        color=discord.Color.orange(),
         description="Menus, hours and what's open right now at BU Dining.",
         fields=(
             (
@@ -78,9 +116,12 @@ TOPICS: tuple[HelpTopic, ...] = (
         ),
         aliases=("dininghours", "diningopen", "dining hall", "dining halls"),
     ),
-    HelpTopic(
+    HelpPage(
         slug="quote",
-        title="💬 Quote book",
+        emoji="💬",
+        label="Quote book",
+        blurb="quote pics + the server's quote book",
+        color=discord.Color.teal(),
         description="Turn a message into a quote image, then save the good ones to the server's book.",
         fields=(
             (
@@ -103,9 +144,12 @@ TOPICS: tuple[HelpTopic, ...] = (
         ),
         aliases=("quotebook", "quotes"),
     ),
-    HelpTopic(
+    HelpPage(
         slug="reminder",
-        title="⏰ Reminders",
+        emoji="⏰",
+        label="Reminders",
+        blurb="ping + DM later",
+        color=discord.Color.gold(),
         description="I'll ping you in the channel and DM you when it's time.",
         fields=(
             (
@@ -123,183 +167,145 @@ TOPICS: tuple[HelpTopic, ...] = (
         ),
         aliases=("reminders", "reminderview", "remindercancel"),
     ),
+    HelpPage(
+        slug="squadping",
+        emoji="📣",
+        label="Squad Ping",
+        blurb="your own pingable groups",
+        color=discord.Color.magenta(),
+        description="Pingable groups anyone can make, no roles needed. Join a squad, then ping everyone in it.",
+        fields=(
+            (
+                "Commands",
+                "`=squadpinglist` / `/squadpinglist` `[name]` — see every squad, or who's in one\n"
+                "`=squadpingmanage` / `/squadpingmanage` `add|remove <name>` — join or leave a squad\n"
+                "`=squadping` / `/squadping` `<name>` — ping the squad\n"
+                "`=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a new squad",
+            ),
+            (
+                "Example",
+                "`=squadpingcreate boardgames weekly game night` — make a squad\n"
+                "`=squadpingmanage add boardgames` — join it\n"
+                "`=squadpinglist boardgames` — see who's in it\n"
+                "`=squadping boardgames` — ping everyone in it",
+            ),
+        ),
+        aliases=("squadpinglist", "squadpingmanage", "squadpingcreate", "squad", "squads"),
+    ),
+    HelpPage(
+        slug="fun",
+        emoji="🎉",
+        label="Fun & Utilities",
+        blurb="lock-in, uwu, coinflip, birthdays",
+        color=discord.Color.purple(),
+        fields=(
+            (
+                "Commands",
+                "🔒 `=lockin` / `/lockin` — lock yourself out of the server for a set time to focus (can't be undone early)\n"
+                "⏳ `=lockinleft` / `/lockinleft` — check how much time is left on your lock-in\n"
+                "🥰 `=uwu` / `/uwu` — uwu-ify your own message\n"
+                "🫘 `=bean` / `/bean` `<member> <fake rule>` — bean who is misbehaving...\n"
+                "🪙 `=coinflip` /`=flip` / `/coinflip` — flip a coin\n"
+                "🎉 `=birthday set` / `/birthday set` `<month> <day>` — save your birthday",
+            ),
+        ),
+        aliases=(
+            "utilities", "utility", "lockin", "lockinleft", "uwu", "bean",
+            "coinflip", "flip", "birthday", "birthdays",
+        ),
+    ),
 )
+
+HOME = "home"
+FOOTER_TEXT = "⋆⁺₊✧ ✧₊⁺⋆ — woof! — ⋆⁺₊✧ ✧₊⁺⋆"
+HELP_TIMEOUT_SECONDS = 180  # idle time before the help message cleans itself up
+
+PAGES_BY_SLUG: dict[str, HelpPage] = {p.slug: p for p in PAGES}
 
 # Every name that opens a page -> that page's slug.
-TOPIC_LOOKUP: dict[str, str] = {}
-for _topic in TOPICS:
-    TOPIC_LOOKUP[_topic.slug] = _topic.slug
-    for _alias in _topic.aliases:
-        TOPIC_LOOKUP[_alias] = _topic.slug
-TOPICS_BY_SLUG: dict[str, HelpTopic] = {t.slug: t for t in TOPICS}
-TOPIC_LIST = ", ".join(f"`{t.slug}`" for t in TOPICS)
+PAGE_LOOKUP: dict[str, str] = {}
+for _page in PAGES:
+    PAGE_LOOKUP[_page.slug] = _page.slug
+    for _alias in _page.aliases:
+        PAGE_LOOKUP[_alias] = _page.slug
 
-FOOTER_TEXT = "⋆⁺₊✧ ✧₊⁺⋆ — woof! — ⋆⁺₊✧ ✧₊⁺⋆"
-
-# ── Main list (=help) ────────────────────────────────────────────────────────
-# One embed per category, all in the same message, each with its own color so
-# the groups are easy to tell apart. (Discord allows 10 embeds per message and
-# 6,000 characters across them.) The title and intro sit in the message text.
-
-MAIN_HEADER = (
-    "# 🐾 TerrierBot Commands 🐾\n"
-    "Use the `=` prefix or `/` slash commands where available!\n"
-    "Want details? Tap a button below, or try `=help squadping`, `dining`, `quote` or `reminder`."
-)
-
-# (title, color, text, footer). A footer of None means no footer. The pointer
-# footers ("=help dining …") sit under the groups that have a detail page; the
-# woof footer closes the message on the last embed.
-MAIN_SECTIONS: tuple[tuple[str, discord.Color, str, str | None], ...] = (
-    (
-        "✧ Moderation ✧",
-        discord.Color.red(),
-        "🐕 `/mywarns` — see your active warnings\n"
-        "📝 `/warnappeal` — appeal one of your warnings\n"
-        "🤫 `/snitch` — send an anonymous, silent alert to the mods\n"
-        "📜 `=rule` / `/rule` `<number>` — show a server rule",
-        None,
-    ),
-    (
-        "✧ Campus ✧",
-        discord.Color.blue(),
-        "📚 `=class` / `/class` — look up a BU course from the Bulletin\n"
-        "⭐ `=rmp` / `/rmp` — look up a professor on RateMyProfessors\n"
-        "🐾 `=club` / `/club` — search for BU clubs on Terrier Central\n"
-        "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
-        "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers",
-        None,
-    ),
-    (
-        "✧ MBTA ✧",
-        discord.Color.green(),
-        "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
-        "🌈 `=mbtgay` · 🍔 `=mburgta` · 🍺 `=mbeerta` — Pride, Burger & Guinness trains",
-        None,
-    ),
-    (
-        "✧ Dining ✧",
-        discord.Color.orange(),
-        "🍽️ `=dining` / `/dining` `<hall>` — a hall's menu\n"
-        "🕒 `=dininghours` / `/dininghours` `<hall>` — a hall's hours for the week\n"
-        "🟢 `=diningopen` / `/diningopen` — what's open right now",
-        "📖 =help dining for command details",
-    ),
-    (
-        "✧ Quotes ✧",
-        discord.Color.teal(),
-        "💬 `=quote` / `/quote` — quote pic of a message\n"
-        "📖 `=quotebook` / `/quotebook` — browse the server's quote book",
-        "📖 =help quote for command details",
-    ),
-    (
-        "✧ Reminders ✧",
-        discord.Color.gold(),
-        "⏰ `=reminder` / `/reminder` `<when> <message>` — ping + DM later\n"
-        "📋 `=reminderview` / `/reminderview` — see your upcoming reminders\n"
-        "🗑️ `=remindercancel` / `/remindercancel` — pick one to cancel",
-        "📖 =help reminder for command details",
-    ),
-    (
-        "✧ Squad Ping ✧",
-        discord.Color.magenta(),
-        "**Make your own group for classes, hobbies, meetups, and more!**\n"
-        "📋 `=squadpinglist` / `/squadpinglist` `[name]` — see the squads, or who's in one\n"
-        "➕ `=squadpingmanage` / `/squadpingmanage` `add|remove <name>` — join or leave a squad\n"
-        "📣 `=squadping` / `/squadping` `<name>` — ping a squad\n"
-        "✨ `=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a squad",
-        "📖 =help squadping for command details",
-    ),
-    (
-        "✧ Utilities & Fun ✧",
-        discord.Color.purple(),
-        "🔒 `=lockin` / `/lockin` — lock yourself out of the server for a set time to focus (can't be undone early)\n"
-        "⏳ `=lockinleft` / `/lockinleft` — check how much time is left on your lock-in\n"
-        "🥰 `=uwu` / `/uwu` — uwu-ify your own message\n"
-        "🫘 `=bean` / `/bean` `<member> <fake rule>` — bean who is misbehaving...\n"
-        "🪙 `=coinflip` /`=flip` / `/coinflip` — flip a coin\n"
-        "🎉 `=birthday set` / `/birthday set` `<month> <day>` — save your birthday",
-        FOOTER_TEXT,
-    ),
-)
-
-# Detail-page colors match the main list's groups.
-TOPIC_COLORS: dict[str, discord.Color] = {
-    "squadping": discord.Color.magenta(),
-    "dining": discord.Color.orange(),
-    "quote": discord.Color.teal(),
-    "reminder": discord.Color.gold(),
-}
-
-PAGE_ALL = "all"
+PAGE_LIST = ", ".join(f"`{p.slug}`" for p in PAGES)
 
 
-def _main_embeds() -> list[discord.Embed]:
-    embeds = []
-    for title, color, text, footer in MAIN_SECTIONS:
-        embed = discord.Embed(title=title, description=text, color=color)
-        if footer:
-            embed.set_footer(text=footer)
-        embeds.append(embed)
-    return embeds
+def _normalize_topic(text: str) -> str:
+    """`=help /DiningHours` -> `dininghours`."""
+    return text.strip().lstrip("=/").strip().lower()
 
 
-def _topic_embed(topic: HelpTopic) -> discord.Embed:
+def _home_embed() -> discord.Embed:
+    lines = "\n".join(f"{p.emoji} **{p.label}** — {p.blurb}" for p in PAGES)
     embed = discord.Embed(
-        title=topic.title,
-        description=topic.description,
-        color=TOPIC_COLORS.get(topic.slug, discord.Color.red()),
+        title="🐾 TerrierBot Commands 🐾",
+        description=(
+            "Use the `=` prefix or `/` slash commands where available!\n"
+            "Pick a category below to see its commands, or try `=help dining`.\n\n"
+            f"{lines}"
+        ),
+        color=discord.Color.red(),
     )
-    for name, value in topic.fields:
+    embed.set_footer(text=FOOTER_TEXT)
+    return embed
+
+
+def _page_embed(page: HelpPage) -> discord.Embed:
+    embed = discord.Embed(
+        title=f"{page.emoji} {page.label}",
+        description=page.description or None,
+        color=page.color,
+    )
+    for name, value in page.fields:
         embed.add_field(name=name, value=value, inline=False)
     embed.set_footer(text=FOOTER_TEXT)
     return embed
 
 
-def _page_payload(page: str) -> tuple[str | None, list[discord.Embed]]:
-    """(message text, embeds) for a page: PAGE_ALL or a topic slug."""
-    if page == PAGE_ALL:
-        return MAIN_HEADER, _main_embeds()
-    return None, [_topic_embed(TOPICS_BY_SLUG[page])]
+def _embed_for(slug: str) -> discord.Embed:
+    return _home_embed() if slug == HOME else _page_embed(PAGES_BY_SLUG[slug])
 
 
-class HelpButton(discord.ui.Button["HelpView"]):
-    def __init__(self, page: str, label: str, emoji: str, active: bool):
-        super().__init__(
-            label=label,
-            emoji=emoji,
-            style=discord.ButtonStyle.primary if active else discord.ButtonStyle.secondary,
-        )
-        self.page = page
+class HelpSelect(discord.ui.Select["HelpView"]):
+    def __init__(self, current: str):
+        options = [
+            discord.SelectOption(
+                label="Home", value=HOME, emoji="🏠", description="Back to the category list",
+                default=current == HOME,
+            )
+        ]
+        options += [
+            discord.SelectOption(
+                label=p.label, value=p.slug, emoji=p.emoji, description=p.blurb,
+                default=current == p.slug,
+            )
+            for p in PAGES
+        ]
+        super().__init__(placeholder="Pick a category…", options=options, min_values=1, max_values=1)
 
     async def callback(self, interaction: discord.Interaction) -> None:
         assert self.view is not None
-        await self.view.show(interaction, self.page)
+        await self.view.show(interaction, self.values[0])
 
 
 class HelpView(discord.ui.View):
-    """Buttons under =help: All commands + one per topic page. Only the person
-    who ran =help can switch pages."""
+    """The dropdown under =help. Only the person who ran =help can use it, and
+    the whole message deletes itself after a few idle minutes."""
 
-    def __init__(self, invoker_id: int, page: str = PAGE_ALL):
-        super().__init__(timeout=300)
+    def __init__(self, invoker_id: int, page: str = HOME):
+        super().__init__(timeout=HELP_TIMEOUT_SECONDS)
         self.invoker_id = invoker_id
         self.page = page
         self.message: discord.Message | None = None
-        self._build_buttons()
-
-    def _build_buttons(self) -> None:
-        self.clear_items()
-        self.add_item(HelpButton(PAGE_ALL, "All commands", "🏠", self.page == PAGE_ALL))
-        for topic in TOPICS:
-            emoji, _, label = topic.title.partition(" ")  # "📣 Squad Ping" -> 📣, "Squad Ping"
-            self.add_item(HelpButton(topic.slug, label, emoji, self.page == topic.slug))
+        self.add_item(HelpSelect(page))
 
     async def show(self, interaction: discord.Interaction, page: str) -> None:
         self.page = page
-        self._build_buttons()
-        content, embeds = _page_payload(page)
-        await interaction.response.edit_message(content=content, embeds=embeds, view=self)
+        self.clear_items()
+        self.add_item(HelpSelect(page))
+        await interaction.response.edit_message(embed=_embed_for(page), view=self)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id == self.invoker_id:
@@ -313,14 +319,14 @@ class HelpView(discord.ui.View):
         if self.message is None:
             return
         try:
-            await self.message.edit(view=None)
+            await self.message.delete()
         except discord.HTTPException:
-            pass
-
-
-def _normalize_topic(text: str) -> str:
-    """`=help /DiningHours` -> `dininghours`."""
-    return text.strip().lstrip("=/").strip().lower()
+            # Can't delete (e.g. a slash response past its 15-minute window):
+            # at least take the dropdown away.
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
 
 
 class HelpCog(commands.Cog, name="Help", description="Shows the categorized TerrierBot commands overview."):
@@ -332,35 +338,34 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
     ) -> list[app_commands.Choice[str]]:
         needle = _normalize_topic(current)
         return [
-            app_commands.Choice(name=topic.slug, value=topic.slug)
-            for topic in TOPICS
-            if needle in topic.slug or any(needle in alias for alias in topic.aliases)
+            app_commands.Choice(name=f"{p.emoji} {p.label}", value=p.slug)
+            for p in PAGES
+            if needle in p.slug or needle in p.label.lower() or any(needle in alias for alias in p.aliases)
         ]
 
     async def _send_page(self, ctx: Context, page: str) -> None:
-        content, embeds = _page_payload(page)
         view = HelpView(ctx.author.id, page)
-        view.message = await ctx.send(content, embeds=embeds, view=view)
+        view.message = await ctx.send(embed=_embed_for(page), view=view)
 
     async def _send_topic(self, ctx: Context, topic: str) -> None:
         key = _normalize_topic(topic)
-        slug = TOPIC_LOOKUP.get(key)
+        slug = PAGE_LOOKUP.get(key)
         if slug is None:
             message = "Didn't find that one."
-            close = difflib.get_close_matches(key, list(TOPIC_LOOKUP), n=1, cutoff=0.6)
+            close = difflib.get_close_matches(key, list(PAGE_LOOKUP), n=1, cutoff=0.6)
             if close:
-                message += f" Did you mean `{TOPIC_LOOKUP[close[0]]}`?"
-            message += f"\nTopics: {TOPIC_LIST}"
+                message += f" Did you mean `{PAGE_LOOKUP[close[0]]}`?"
+            message += f"\nCategories: {PAGE_LIST}"
             await ctx.send(message, ephemeral=True)
             return
         await self._send_page(ctx, slug)
 
-    @commands.hybrid_command(name="help", description="Show TerrierBot commands, or details on one topic.")
-    @app_commands.describe(topic="Optional: squadping, dining, quote or reminder")
+    @commands.hybrid_command(name="help", description="Show what TerrierBot can do, or details on one category.")
+    @app_commands.describe(topic="Optional: a category like dining, quote, reminder or squadping")
     @app_commands.autocomplete(topic=_topic_autocomplete)
     async def help_command(self, ctx: Context, *, topic: str | None = None):
-        """Show categorized TerrierBot commands, or `=help <topic>` for details."""
+        """Show TerrierBot's categories, or `=help <category>` to jump to one."""
         if topic and topic.strip():
             await self._send_topic(ctx, topic)
             return
-        await self._send_page(ctx, PAGE_ALL)
+        await self._send_page(ctx, HOME)
