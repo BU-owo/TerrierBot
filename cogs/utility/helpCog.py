@@ -258,7 +258,7 @@ PAGES: tuple[HelpPage, ...] = (
 
 HOME = "home"
 FOOTER_TEXT = "⋆⁺₊✧ ✧₊⁺⋆ — woof! — ⋆⁺₊✧ ✧₊⁺⋆"
-HELP_TIMEOUT_SECONDS = 180  # idle time before the help message cleans itself up
+HELP_TIMEOUT_SECONDS = 180  # idle time before the dropdown is removed (the page stays)
 
 PAGES_BY_SLUG: dict[str, HelpPage] = {p.slug: p for p in PAGES}
 
@@ -332,7 +332,7 @@ class HelpSelect(discord.ui.Select["HelpView"]):
 
 class HelpView(discord.ui.View):
     """The dropdown under =help. Only the person who ran =help can use it, and
-    the whole message deletes itself after a few idle minutes."""
+    after a few idle minutes the dropdown goes away but the page stays up."""
 
     def __init__(self, invoker_id: int, page: str = HOME):
         super().__init__(timeout=HELP_TIMEOUT_SECONDS)
@@ -358,15 +358,12 @@ class HelpView(discord.ui.View):
     async def on_timeout(self) -> None:
         if self.message is None:
             return
+        # Leave whatever page they landed on in the channel; just take the
+        # dead dropdown away so nobody clicks it and gets "interaction failed".
         try:
-            await self.message.delete()
+            await self.message.edit(view=None)
         except discord.HTTPException:
-            # Can't delete (e.g. a slash response past its 15-minute window):
-            # at least take the dropdown away.
-            try:
-                await self.message.edit(view=None)
-            except discord.HTTPException:
-                pass
+            pass
 
 
 class HelpCog(commands.Cog, name="Help", description="Shows the categorized TerrierBot commands overview."):
