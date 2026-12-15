@@ -144,10 +144,13 @@ FOOTER_TEXT = "⋆⁺₊✧ ✧₊⁺⋆ — woof! — ⋆⁺₊✧ ✧₊⁺⋆
 MAIN_HEADER = (
     "# 🐾 TerrierBot Commands 🐾\n"
     "Use the `=` prefix or `/` slash commands where available!\n"
-    "Want details? Try `=help squadping`, `dining`, `quote` or `reminder`."
+    "Want details? Tap a button below, or try `=help squadping`, `dining`, `quote` or `reminder`."
 )
 
-MAIN_SECTIONS: tuple[tuple[str, discord.Color, str], ...] = (
+# (title, color, text, footer). A footer of None means no footer. The pointer
+# footers ("=help dining …") sit under the groups that have a detail page; the
+# woof footer closes the message on the last embed.
+MAIN_SECTIONS: tuple[tuple[str, discord.Color, str, str | None], ...] = (
     (
         "✧ Moderation ✧",
         discord.Color.red(),
@@ -155,6 +158,7 @@ MAIN_SECTIONS: tuple[tuple[str, discord.Color, str], ...] = (
         "📝 `/warnappeal` — appeal one of your warnings\n"
         "🤫 `/snitch` — send an anonymous, silent alert to the mods\n"
         "📜 `=rule` / `/rule` `<number>` — show a server rule",
+        None,
     ),
     (
         "✧ Campus ✧",
@@ -164,49 +168,37 @@ MAIN_SECTIONS: tuple[tuple[str, discord.Color, str], ...] = (
         "🐾 `=club` / `/club` — search for BU clubs on Terrier Central\n"
         "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
         "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers",
+        None,
     ),
     (
         "✧ MBTA ✧",
         discord.Color.green(),
         "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
-        "🌈 `=mbtgay` / `/mbtgay` — Pride Train\n"
-        "🍔 `=mburgta` / `/mburgta` — Burger Train\n"
-        "🍺 `=mbeerta` / `/mbeerta` — Guinness Train",
+        "🌈 `=mbtgay` · 🍔 `=mburgta` · 🍺 `=mbeerta` — Pride, Burger & Guinness trains",
+        None,
     ),
     (
         "✧ Dining ✧",
         discord.Color.orange(),
         "🍽️ `=dining` / `/dining` `<hall>` — a hall's menu\n"
         "🕒 `=dininghours` / `/dininghours` `<hall>` — a hall's hours for the week\n"
-        "🟢 `=diningopen` / `/diningopen` — what's open right now\n"
-        "\n"
-        "📖 `=help dining` for command details",
-    ),
-    (
-        "✧ Utilities & Fun ✧",
-        discord.Color.purple(),
-        "🔒 `=lockin` / `/lockin` — lock yourself out of the server for a set time to focus (can't be undone early)\n"
-        "⏳ `=lockinleft` / `/lockinleft` — check how much time is left on your lock-in\n"
-        "🥰 `=uwu` / `/uwu` — uwu-ify your own message\n"
-        "🫘 `=bean` / `/bean` `<member> <fake rule>` — bean who is misbehaving...\n"
-        "🪙 `=coinflip` /`=flip` / `/coinflip` — flip a coin",
+        "🟢 `=diningopen` / `/diningopen` — what's open right now",
+        "📖 =help dining for command details",
     ),
     (
         "✧ Quotes ✧",
         discord.Color.teal(),
         "💬 `=quote` / `/quote` — quote pic of a message\n"
-        "📖 `=quotebook` / `/quotebook` — browse the server's quote book\n"
-        "\n"
-        "📖 `=help quote` for command details",
+        "📖 `=quotebook` / `/quotebook` — browse the server's quote book",
+        "📖 =help quote for command details",
     ),
     (
         "✧ Reminders ✧",
         discord.Color.gold(),
         "⏰ `=reminder` / `/reminder` `<when> <message>` — ping + DM later\n"
         "📋 `=reminderview` / `/reminderview` — see your upcoming reminders\n"
-        "🗑️ `=remindercancel` / `/remindercancel` — pick one to cancel\n"
-        "\n"
-        "📖 `=help reminder` for command details",
+        "🗑️ `=remindercancel` / `/remindercancel` — pick one to cancel",
+        "📖 =help reminder for command details",
     ),
     (
         "✧ Squad Ping ✧",
@@ -215,16 +207,115 @@ MAIN_SECTIONS: tuple[tuple[str, discord.Color, str], ...] = (
         "📋 `=squadpinglist` / `/squadpinglist` `[name]` — see the squads, or who's in one\n"
         "➕ `=squadpingmanage` / `/squadpingmanage` `add|remove <name>` — join or leave a squad\n"
         "📣 `=squadping` / `/squadping` `<name>` — ping a squad\n"
-        "✨ `=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a squad\n"
-        "\n"
-        "📖 `=help squadping` for command details",
+        "✨ `=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a squad",
+        "📖 =help squadping for command details",
     ),
     (
-        "✧ Birthdays ✧",
-        discord.Color.blurple(),
+        "✧ Utilities & Fun ✧",
+        discord.Color.purple(),
+        "🔒 `=lockin` / `/lockin` — lock yourself out of the server for a set time to focus (can't be undone early)\n"
+        "⏳ `=lockinleft` / `/lockinleft` — check how much time is left on your lock-in\n"
+        "🥰 `=uwu` / `/uwu` — uwu-ify your own message\n"
+        "🫘 `=bean` / `/bean` `<member> <fake rule>` — bean who is misbehaving...\n"
+        "🪙 `=coinflip` /`=flip` / `/coinflip` — flip a coin\n"
         "🎉 `=birthday set` / `/birthday set` `<month> <day>` — save your birthday",
+        FOOTER_TEXT,
     ),
 )
+
+# Detail-page colors match the main list's groups.
+TOPIC_COLORS: dict[str, discord.Color] = {
+    "squadping": discord.Color.magenta(),
+    "dining": discord.Color.orange(),
+    "quote": discord.Color.teal(),
+    "reminder": discord.Color.gold(),
+}
+
+PAGE_ALL = "all"
+
+
+def _main_embeds() -> list[discord.Embed]:
+    embeds = []
+    for title, color, text, footer in MAIN_SECTIONS:
+        embed = discord.Embed(title=title, description=text, color=color)
+        if footer:
+            embed.set_footer(text=footer)
+        embeds.append(embed)
+    return embeds
+
+
+def _topic_embed(topic: HelpTopic) -> discord.Embed:
+    embed = discord.Embed(
+        title=topic.title,
+        description=topic.description,
+        color=TOPIC_COLORS.get(topic.slug, discord.Color.red()),
+    )
+    for name, value in topic.fields:
+        embed.add_field(name=name, value=value, inline=False)
+    embed.set_footer(text=FOOTER_TEXT)
+    return embed
+
+
+def _page_payload(page: str) -> tuple[str | None, list[discord.Embed]]:
+    """(message text, embeds) for a page: PAGE_ALL or a topic slug."""
+    if page == PAGE_ALL:
+        return MAIN_HEADER, _main_embeds()
+    return None, [_topic_embed(TOPICS_BY_SLUG[page])]
+
+
+class HelpButton(discord.ui.Button["HelpView"]):
+    def __init__(self, page: str, label: str, emoji: str, active: bool):
+        super().__init__(
+            label=label,
+            emoji=emoji,
+            style=discord.ButtonStyle.primary if active else discord.ButtonStyle.secondary,
+        )
+        self.page = page
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        assert self.view is not None
+        await self.view.show(interaction, self.page)
+
+
+class HelpView(discord.ui.View):
+    """Buttons under =help: All commands + one per topic page. Only the person
+    who ran =help can switch pages."""
+
+    def __init__(self, invoker_id: int, page: str = PAGE_ALL):
+        super().__init__(timeout=300)
+        self.invoker_id = invoker_id
+        self.page = page
+        self.message: discord.Message | None = None
+        self._build_buttons()
+
+    def _build_buttons(self) -> None:
+        self.clear_items()
+        self.add_item(HelpButton(PAGE_ALL, "All commands", "🏠", self.page == PAGE_ALL))
+        for topic in TOPICS:
+            emoji, _, label = topic.title.partition(" ")  # "📣 Squad Ping" -> 📣, "Squad Ping"
+            self.add_item(HelpButton(topic.slug, label, emoji, self.page == topic.slug))
+
+    async def show(self, interaction: discord.Interaction, page: str) -> None:
+        self.page = page
+        self._build_buttons()
+        content, embeds = _page_payload(page)
+        await interaction.response.edit_message(content=content, embeds=embeds, view=self)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.invoker_id:
+            return True
+        await interaction.response.send_message(
+            "That's someone else's help menu. Run `=help` for your own! 🐾", ephemeral=True
+        )
+        return False
+
+    async def on_timeout(self) -> None:
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(view=None)
+        except discord.HTTPException:
+            pass
 
 
 def _normalize_topic(text: str) -> str:
@@ -246,6 +337,11 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
             if needle in topic.slug or any(needle in alias for alias in topic.aliases)
         ]
 
+    async def _send_page(self, ctx: Context, page: str) -> None:
+        content, embeds = _page_payload(page)
+        view = HelpView(ctx.author.id, page)
+        view.message = await ctx.send(content, embeds=embeds, view=view)
+
     async def _send_topic(self, ctx: Context, topic: str) -> None:
         key = _normalize_topic(topic)
         slug = TOPIC_LOOKUP.get(key)
@@ -257,13 +353,7 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
             message += f"\nTopics: {TOPIC_LIST}"
             await ctx.send(message, ephemeral=True)
             return
-
-        page = TOPICS_BY_SLUG[slug]
-        embed = discord.Embed(title=page.title, description=page.description, color=discord.Color.red())
-        for name, value in page.fields:
-            embed.add_field(name=name, value=value, inline=False)
-        embed.set_footer(text=FOOTER_TEXT)
-        await ctx.send(embed=embed)
+        await self._send_page(ctx, slug)
 
     @commands.hybrid_command(name="help", description="Show TerrierBot commands, or details on one topic.")
     @app_commands.describe(topic="Optional: squadping, dining, quote or reminder")
@@ -273,10 +363,4 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
         if topic and topic.strip():
             await self._send_topic(ctx, topic)
             return
-
-        embeds = [
-            discord.Embed(title=title, description=text, color=color)
-            for title, color, text in MAIN_SECTIONS
-        ]
-        embeds[-1].set_footer(text=FOOTER_TEXT)
-        await ctx.send(MAIN_HEADER, embeds=embeds)
+        await self._send_page(ctx, PAGE_ALL)
