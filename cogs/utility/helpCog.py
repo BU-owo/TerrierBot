@@ -17,6 +17,8 @@ async def setup(bot: TerrierBot):
 # command never dumps a wall of text in the channel. `=help <category>` jumps
 # straight to a page. Every page is a single embed, so the 1,024-per-field limit
 # is easy to stay under.
+#
+# The order of PAGES below is the order of the home list and the dropdown.
 
 
 @dataclass(frozen=True)
@@ -68,131 +70,6 @@ PAGES: tuple[HelpPage, ...] = (
         aliases=("class", "rmp", "club", "clubs", "weather", "emergency"),
     ),
     HelpPage(
-        slug="mbta",
-        emoji="🚋",
-        label="MBTA",
-        blurb="Green Line times + the fun trains",
-        color=discord.Color.green(),
-        fields=(
-            (
-                "Commands",
-                "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
-                "🌈 `=mbtgay` / `/mbtgay` — track down the MBTA Pride Train\n"
-                "🍔 `=mburgta` / `/mburgta` — track down the MBTA Burger Train\n"
-                "🍺 `=mbeerta` / `/mbeerta` — track down the MBTA Guinness Train",
-            ),
-        ),
-        aliases=("mbtgay", "mburgta", "mbeerta", "train", "trains"),
-    ),
-    HelpPage(
-        slug="dining",
-        emoji="🍽️",
-        label="Dining",
-        blurb="menus, hours, what's open",
-        color=discord.Color.orange(),
-        description="Menus, hours and what's open right now at BU Dining.",
-        fields=(
-            (
-                "Commands",
-                "`=dining` / `/dining` `<hall> [meal] [day] [diet]` — a hall's menu\n"
-                "`=dininghours` / `/dininghours` `<hall>` — a hall's hours for the week\n"
-                "`=diningopen` / `/diningopen` `[area]` — which dining spots are open right now",
-            ),
-            (
-                "Options",
-                "**hall:** `marciano`, `warren`, `west`, `fenway`. Fenway's menu is on Sodexo's site, "
-                "so `/dining fenway` just gives you a link.\n"
-                "**meal:** `breakfast`, `brunch`, `lunch`, `dinner`. Default is the current or next meal.\n"
-                "**day:** `today` or `tomorrow`. Default is today.\n"
-                "**diet:** `vegan`, `vegetarian`, `gluten-free`, `halal`. Shortcuts: `vg`, `veg`, `gf`.\n"
-                "**area** (for `/diningopen`): `Central`, `East`, `West`, `Fenway`.",
-            ),
-            (
-                "Examples",
-                "`=dining warren dinner tomorrow vegan` — Warren's vegan dinner menu for tomorrow\n"
-                "`=dininghours marciano` — Marciano's hours for the week\n"
-                "`=diningopen East` — what's open on East campus right now",
-            ),
-        ),
-        aliases=("dininghours", "diningopen", "dining hall", "dining halls"),
-    ),
-    HelpPage(
-        slug="quote",
-        emoji="💬",
-        label="Quote book",
-        blurb="quote pics + the server's quote book",
-        color=discord.Color.teal(),
-        description="Turn a message into a quote image, then save the good ones to the server's book.",
-        fields=(
-            (
-                "Making a quote",
-                "`=quote` / `/quote` `[link or ID]` — quote a message. Or reply to a message with `=quote`.\n"
-                "Pick a look with the style buttons: Classic, Sunset, Last words, Greentext.\n"
-                "Hit 📖 **Add to Quote Book** to save it. It goes in with the style that's showing.",
-            ),
-            (
-                "Browsing the book",
-                "`=quotebook` / `/quotebook` — flip through the book, newest first. Only you see it.\n"
-                "`=quotebook random` / `/quotebook random` — post a random quote\n"
-                "`=quotebook 12` / `/quotebook 12` — post entry #12\n"
-                "`=quotebook @someone` / `/quotebook @someone` — post a random quote by them",
-            ),
-            (
-                "Removing a quote",
-                "Use the 🗑️ **Delete** button on an entry. The person quoted, whoever added it, or a mod can do it.",
-            ),
-        ),
-        aliases=("quotebook", "quotes"),
-    ),
-    HelpPage(
-        slug="reminder",
-        emoji="⏰",
-        label="Reminders",
-        blurb="ping + DM later",
-        color=discord.Color.gold(),
-        description="I'll ping you in the channel and DM you when it's time.",
-        fields=(
-            (
-                "Commands",
-                "`=reminder` / `/reminder` `<when> <message>` — set one\n"
-                "`=reminderview` / `/reminderview` — see your upcoming reminders\n"
-                "`=remindercancel` / `/remindercancel` — pick one to cancel",
-            ),
-            (
-                "Saying when (all times are Eastern)",
-                "**In a while:** `30m`, `2h`, `1d 3h`, `in 2 hours 15 minutes`, `1 week`\n"
-                "**At a time:** `3pm`, `tomorrow 9:30am`, `10/15 6pm`, `oct 15 6pm`, `2026-10-15 18:00`\n"
-                "With `=reminder`, quote the time if it has spaces: `=reminder \"tomorrow 9am\" submit the form`",
-            ),
-        ),
-        aliases=("reminders", "reminderview", "remindercancel"),
-    ),
-    HelpPage(
-        slug="squadping",
-        emoji="📣",
-        label="Squad Ping",
-        blurb="your own pingable groups",
-        color=discord.Color.magenta(),
-        description="Pingable groups anyone can make, no roles needed. Join a squad, then ping everyone in it.",
-        fields=(
-            (
-                "Commands",
-                "`=squadpinglist` / `/squadpinglist` `[name]` — see every squad, or who's in one\n"
-                "`=squadpingmanage` / `/squadpingmanage` `add|remove <name>` — join or leave a squad\n"
-                "`=squadping` / `/squadping` `<name>` — ping the squad\n"
-                "`=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a new squad",
-            ),
-            (
-                "Example",
-                "`=squadpingcreate boardgames weekly game night` — make a squad\n"
-                "`=squadpingmanage add boardgames` — join it\n"
-                "`=squadpinglist boardgames` — see who's in it\n"
-                "`=squadping boardgames` — ping everyone in it",
-            ),
-        ),
-        aliases=("squadpinglist", "squadpingmanage", "squadpingcreate", "squad", "squads"),
-    ),
-    HelpPage(
         slug="fun",
         emoji="🎉",
         label="Fun & Utilities",
@@ -213,6 +90,169 @@ PAGES: tuple[HelpPage, ...] = (
             "utilities", "utility", "lockin", "lockinleft", "uwu", "bean",
             "coinflip", "flip", "birthday", "birthdays",
         ),
+    ),
+    HelpPage(
+        slug="mbta",
+        emoji="🚋",
+        label="MBTA",
+        blurb="Green Line times + the fun trains",
+        color=discord.Color.green(),
+        fields=(
+            (
+                "Commands",
+                "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
+                "🌈 `=mbtgay` / `/mbtgay` — track down the MBTA Pride Train\n"
+                "🍔 `=mburgta` / `/mburgta` — track down the MBTA Burger Train\n"
+                "🍺 `=mbeerta` / `/mbeerta` — track down the MBTA Guinness Train",
+            ),
+        ),
+        aliases=("mbtgay", "mburgta", "mbeerta", "train", "trains"),
+    ),
+    HelpPage(
+        slug="quote",
+        emoji="💬",
+        label="Quote book",
+        blurb="quote pics + the server's quote book",
+        color=discord.Color.teal(),
+        description=(
+            "Turn a message into a quote image, then save the good ones to the server's book.\n"
+            "Every command works with `=` or `/`."
+        ),
+        fields=(
+            (
+                "Making a quote",
+                "1️⃣ `=quote [link or ID]`\n"
+                "▸ or just reply to a message with `=quote`\n"
+                "2️⃣ Pick a look with the buttons\n"
+                "▸ Classic · Sunset · Last words · Greentext\n"
+                "3️⃣ Hit 📖 **Add to Quote Book** to save it\n"
+                "▸ it's saved in the style that's showing",
+            ),
+            (
+                "Browsing the book",
+                "`=quotebook`\n"
+                "▸ flip through the book, newest first (only you see it)\n"
+                "`=quotebook random`\n"
+                "▸ post a random quote\n"
+                "`=quotebook 12`\n"
+                "▸ post entry #12\n"
+                "`=quotebook @someone`\n"
+                "▸ post a random quote by them",
+            ),
+            (
+                "Removing a quote",
+                "Hit the 🗑️ **Delete** button on an entry. The person quoted, whoever added it, or a mod can do it.",
+            ),
+        ),
+        aliases=("quotebook", "quotes"),
+    ),
+    HelpPage(
+        slug="squadping",
+        emoji="📣",
+        label="Squad Ping",
+        blurb="your own pingable groups",
+        color=discord.Color.magenta(),
+        description=(
+            "Pingable groups anyone can make, no roles needed. Join a squad, then ping everyone in it.\n"
+            "Every command works with `=` or `/`."
+        ),
+        fields=(
+            (
+                "Commands",
+                "📋 `=squadpinglist [name]`\n"
+                "▸ see every squad, or who's in one\n"
+                "➕ `=squadpingmanage add|remove <name>`\n"
+                "▸ join or leave a squad\n"
+                "📣 `=squadping <name>`\n"
+                "▸ ping the squad\n"
+                "✨ `=squadpingcreate <name> <description>`\n"
+                "▸ make a new squad",
+            ),
+            (
+                "Try it",
+                "1️⃣ `=squadpingcreate boardgames weekly game night`\n"
+                "2️⃣ `=squadpingmanage add boardgames`\n"
+                "3️⃣ `=squadpinglist boardgames` to see who's in\n"
+                "4️⃣ `=squadping boardgames` to ping them",
+            ),
+        ),
+        aliases=("squadpinglist", "squadpingmanage", "squadpingcreate", "squad", "squads"),
+    ),
+    HelpPage(
+        slug="dining",
+        emoji="🍽️",
+        label="Dining",
+        blurb="menus, hours, what's open",
+        color=discord.Color.orange(),
+        description=(
+            "Menus, hours and what's open right now at BU Dining.\n"
+            "Every command works with `=` or `/`."
+        ),
+        fields=(
+            (
+                "Commands",
+                "🍽️ `=dining <hall> [meal] [day] [diet]`\n"
+                "▸ a hall's menu\n"
+                "🕒 `=dininghours <hall>`\n"
+                "▸ a hall's hours for the week\n"
+                "🟢 `=diningopen [area]`\n"
+                "▸ what's open right now",
+            ),
+            (
+                "Options",
+                "**hall** · `marciano` `warren` `west` `fenway`\n"
+                "**meal** · `breakfast` `brunch` `lunch` `dinner` (default: current or next)\n"
+                "**day** · `today` `tomorrow` (default: today)\n"
+                "**diet** · `vegan` `vegetarian` `gluten-free` `halal`\n"
+                "**area** · `Central` `East` `West` `Fenway` (for `diningopen`)\n"
+                "\n"
+                "Shortcuts: `vg` `veg` `gf`. Fenway's menu lives on Sodexo's site, so `=dining fenway` gives you a link.",
+            ),
+            (
+                "Examples",
+                "`=dining warren dinner tomorrow vegan`\n"
+                "▸ Warren's vegan dinner, tomorrow\n"
+                "`=dininghours marciano`\n"
+                "▸ Marciano's hours this week\n"
+                "`=diningopen East`\n"
+                "▸ what's open on East campus now",
+            ),
+        ),
+        aliases=("dininghours", "diningopen", "dining hall", "dining halls"),
+    ),
+    HelpPage(
+        slug="reminder",
+        emoji="⏰",
+        label="Reminders",
+        blurb="ping + DM later",
+        color=discord.Color.gold(),
+        description=(
+            "I'll ping you in the channel and DM you when it's time.\n"
+            "Every command works with `=` or `/`."
+        ),
+        fields=(
+            (
+                "Commands",
+                "⏰ `=reminder <when> <message>`\n"
+                "▸ set one\n"
+                "📋 `=reminderview`\n"
+                "▸ see your upcoming reminders\n"
+                "🗑️ `=remindercancel`\n"
+                "▸ pick one to cancel",
+            ),
+            (
+                "Saying when (Eastern time)",
+                "**In a while** · `30m` `2h` `1d 3h` `in 2 hours 15 minutes`\n"
+                "**At a time** · `3pm` `tomorrow 9:30am` `oct 15 6pm` `2026-10-15 18:00`",
+            ),
+            (
+                "Examples",
+                "`=reminder 2h take laundry out`\n"
+                "`=reminder \"tomorrow 9am\" submit the form`\n"
+                "▸ with `=`, put the time in quotes if it has spaces",
+            ),
+        ),
+        aliases=("reminders", "reminderview", "remindercancel"),
     ),
 )
 

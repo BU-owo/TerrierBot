@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 import discord
@@ -866,23 +866,67 @@ def _is_mod(user: discord.abc.User) -> bool:
     return isinstance(user, discord.Member) and any(r.id == MOD_ROLE_ID for r in user.roles)
 
 
-async def remove_from_book(interaction: discord.Interaction, store: QuoteStore, guild_id: int, message_id: int) -> bool:
+ALREADY_GONE = "that one's already out of the quote book"
+
+
+async def check_deletable(
+    interaction: discord.Interaction, store: QuoteStore, guild_id: int, message_id: int
+) -> BookEntry | None:
     """Delete-button rules: the quoted person, whoever added it, or a mod.
-    True if it was removed; otherwise this already told them why."""
+    The entry if they may delete it; otherwise None, and this already told them why."""
     entry = store.get(guild_id, message_id)
     if entry is None:
-        await interaction.response.send_message("that one's already out of the quote book", ephemeral=True)
-        return False
+        await interaction.response.send_message(ALREADY_GONE, ephemeral=True)
+        return None
     user = interaction.user
     if user.id not in (entry.author_id, entry.added_by) and not _is_mod(user):
         await interaction.response.send_message("that one's not yours to delete 👀", ephemeral=True)
-        return False
-    store.remove(guild_id, message_id)
-    return True
+        return None
+    return entry
 
 
 BOOK_EMPTY = "the quote book's empty. hit 📖 Add to Quote Book under a quote to start it"
 REMOVED = "gone, took #{} out of the quote book 🗑️"
+KEPT = "ok, #{} stays in the quote book"
+CONFIRM_TIMEOUT_SECONDS = 60
+
+
+class ConfirmDeleteView(discord.ui.View):
+    """Ephemeral "you sure?" before a quote leaves the book. Only the person
+    who hit Delete sees it. on_removed runs once the row is actually gone."""
+
+    def __init__(self, store: QuoteStore, entry: BookEntry, on_removed: Callable[[], Awaitable[None]]):
+        super().__init__(timeout=CONFIRM_TIMEOUT_SECONDS)
+        self.store = store
+        self.entry = entry
+        self.on_removed = on_removed
+        self.message: discord.Message | None = None
+
+    @property
+    def prompt(self) -> str:
+        return f"delete this from the quote book? this can't be undone\n> {self.entry.choice_label()}"
+
+    @discord.ui.button(label="Delete it", emoji="🗑️", style=discord.ButtonStyle.danger)
+    async def confirm_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.stop()
+        if not self.store.remove(self.entry.guild_id, self.entry.message_id):
+            await interaction.response.edit_message(content=ALREADY_GONE, view=None)
+            return
+        await interaction.response.edit_message(content=REMOVED.format(self.entry.entry_no), view=None)
+        await self.on_removed()
+
+    @discord.ui.button(label="Keep it", style=discord.ButtonStyle.secondary)
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.stop()
+        await interaction.response.edit_message(content=KEPT.format(self.entry.entry_no), view=None)
+
+    async def on_timeout(self) -> None:
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(content=KEPT.format(self.entry.entry_no), view=None)
+        except discord.HTTPException:
+            pass
 
 # ============================================
 # Buttons
@@ -1007,16 +1051,22 @@ class QuoteView(discord.ui.View):
         await interaction.response.send_message(text, ephemeral=True)
 
     async def delete(self, interaction: discord.Interaction) -> None:
-        entry = self.store.get(self.source.guild_id, self.quote.message_id)
-        if not await remove_from_book(interaction, self.store, self.source.guild_id, self.quote.message_id):
+        entry = await check_deletable(interaction, self.store, self.source.guild_id, self.quote.message_id)
+        if entry is None:
             return
-        await interaction.response.send_message(REMOVED.format(entry.entry_no), ephemeral=True)
-        # Take the posted image down too.
-        self.stop()
-        try:
-            await interaction.message.delete()
-        except (discord.HTTPException, AttributeError):
-            pass
+        quote_message = interaction.message
+
+        async def removed() -> None:
+            # Take the posted image down too.
+            self.stop()
+            try:
+                await quote_message.delete()
+            except (discord.HTTPException, AttributeError):
+                pass
+
+        confirm = ConfirmDeleteView(self.store, entry, removed)
+        await interaction.response.send_message(confirm.prompt, view=confirm, ephemeral=True)
+        confirm.message = await interaction.original_response()
 
     async def on_timeout(self) -> None:
         if self.message is None:
@@ -1093,14 +1143,28 @@ class BookPagerView(discord.ui.View):
 
     @discord.ui.button(label="Delete", emoji="🗑️", style=discord.ButtonStyle.danger)
     async def delete_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        async with self._lock:
-            entry = self.entries[self.index]
-            if not await remove_from_book(interaction, self.cog.store, entry.guild_id, entry.message_id):
-                return
-            self.entries = [e for e in self.entries if e.message_id != entry.message_id]
-            await interaction.response.defer()
-            await interaction.followup.send(REMOVED.format(entry.entry_no), ephemeral=True)
-            await self._show(interaction)
+        shown = self.entries[self.index]
+        entry = await check_deletable(interaction, self.cog.store, shown.guild_id, shown.message_id)
+        if entry is None:
+            return
+        # Deferring (rather than replying) keeps this interaction's original
+        # response pointed at the pager, so _show can still redraw it after
+        # the confirm comes back.
+        await interaction.response.defer()
+
+        async def removed() -> None:
+            async with self._lock:
+                pos = next((i for i, e in enumerate(self.entries) if e.message_id == entry.message_id), None)
+                if pos is None:
+                    return
+                del self.entries[pos]
+                # They may have flipped pages while the prompt was up.
+                if pos < self.index:
+                    self.index -= 1
+                await self._show(interaction)
+
+        confirm = ConfirmDeleteView(self.cog.store, entry, removed)
+        confirm.message = await interaction.followup.send(confirm.prompt, view=confirm, ephemeral=True, wait=True)
 
     async def on_timeout(self) -> None:
         if self.message is None:
