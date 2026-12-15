@@ -205,22 +205,36 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
         )
 
         embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Campus & Transit ✧",
+            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Campus ✧",
             value=(
                 "📚 `=class` / `/class` — look up a BU course from the Bulletin\n"
                 "⭐ `=rmp` / `/rmp` — look up a professor on RateMyProfessors\n"
                 "🐾 `=club` / `/club` — search for BU clubs on Terrier Central\n"
-                "**MBTA**\n"
+                "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
+                "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers"
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ MBTA ✧",
+            value=(
                 "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
                 "🌈 `=mbtgay` / `/mbtgay` — Pride Train\n"
                 "🍔 `=mburgta` / `/mburgta` — Burger Train\n"
-                "🍺 `=mbeerta` / `/mbeerta` — Guinness Train\n"
-                "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
-                "**Dining** — 📖 `=help dining` for command details\n"
+                "🍺 `=mbeerta` / `/mbeerta` — Guinness Train"
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Dining ✧",
+            value=(
                 "🍽️ `=dining` / `/dining` `<hall>` — a hall's menu\n"
                 "🕒 `=dininghours` / `/dininghours` `<hall>` — a hall's hours for the week\n"
                 "🟢 `=diningopen` / `/diningopen` — what's open right now\n"
-                "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers"
+                "\n"
+                "📖 `=help dining` for command details"
             ),
             inline=False,
         )
@@ -232,14 +246,30 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
                 "⏳ `=lockinleft` / `/lockinleft` — check how much time is left on your lock-in\n"
                 "🥰 `=uwu` / `/uwu` — uwu-ify your own message\n"
                 "🫘 `=bean` / `/bean` `<member> <fake rule>` — bean who is misbehaving...\n"
-                "**Quotes** — 📖 `=help quote` for command details\n"
+                "🪙 `=coinflip` /`=flip` / `/coinflip` — flip a coin"
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Quotes ✧",
+            value=(
                 "💬 `=quote` / `/quote` — quote pic of a message\n"
                 "📖 `=quotebook` / `/quotebook` — browse the server's quote book\n"
-                "🪙 `=coinflip` /`=flip` / `/coinflip` — flip a coin\n"
-                "**Reminders** — 📖 `=help reminder` for command details\n"
+                "\n"
+                "📖 `=help quote` for command details"
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
+            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Reminders ✧",
+            value=(
                 "⏰ `=reminder` / `/reminder` `<when> <message>` — ping + DM later\n"
                 "📋 `=reminderview` / `/reminderview` — see your upcoming reminders\n"
-                "🗑️ `=remindercancel` / `/remindercancel` — pick one to cancel"
+                "🗑️ `=remindercancel` / `/remindercancel` — pick one to cancel\n"
+                "\n"
+                "📖 `=help reminder` for command details"
             ),
             inline=False,
         )
@@ -252,6 +282,7 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
                 "➕ `=squadpingmanage` / `/squadpingmanage` `add|remove <name>` — join or leave a squad\n"
                 "📣 `=squadping` / `/squadping` `<name>` — ping a squad\n"
                 "✨ `=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a squad\n"
+                "\n"
                 "📖 `=help squadping` for command details"
             ),
             inline=False,
