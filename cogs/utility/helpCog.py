@@ -136,6 +136,96 @@ TOPIC_LIST = ", ".join(f"`{t.slug}`" for t in TOPICS)
 
 FOOTER_TEXT = "⋆⁺₊✧ ✧₊⁺⋆ — woof! — ⋆⁺₊✧ ✧₊⁺⋆"
 
+# ── Main list (=help) ────────────────────────────────────────────────────────
+# One embed per category, all in the same message, each with its own color so
+# the groups are easy to tell apart. (Discord allows 10 embeds per message and
+# 6,000 characters across them.) The title and intro sit in the message text.
+
+MAIN_HEADER = (
+    "# 🐾 TerrierBot Commands 🐾\n"
+    "Use the `=` prefix or `/` slash commands where available!\n"
+    "Want details? Try `=help squadping`, `dining`, `quote` or `reminder`."
+)
+
+MAIN_SECTIONS: tuple[tuple[str, discord.Color, str], ...] = (
+    (
+        "✧ Moderation ✧",
+        discord.Color.red(),
+        "🐕 `/mywarns` — see your active warnings\n"
+        "📝 `/warnappeal` — appeal one of your warnings\n"
+        "🤫 `/snitch` — send an anonymous, silent alert to the mods\n"
+        "📜 `=rule` / `/rule` `<number>` — show a server rule",
+    ),
+    (
+        "✧ Campus ✧",
+        discord.Color.blue(),
+        "📚 `=class` / `/class` — look up a BU course from the Bulletin\n"
+        "⭐ `=rmp` / `/rmp` — look up a professor on RateMyProfessors\n"
+        "🐾 `=club` / `/club` — search for BU clubs on Terrier Central\n"
+        "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
+        "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers",
+    ),
+    (
+        "✧ MBTA ✧",
+        discord.Color.green(),
+        "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
+        "🌈 `=mbtgay` / `/mbtgay` — Pride Train\n"
+        "🍔 `=mburgta` / `/mburgta` — Burger Train\n"
+        "🍺 `=mbeerta` / `/mbeerta` — Guinness Train",
+    ),
+    (
+        "✧ Dining ✧",
+        discord.Color.orange(),
+        "🍽️ `=dining` / `/dining` `<hall>` — a hall's menu\n"
+        "🕒 `=dininghours` / `/dininghours` `<hall>` — a hall's hours for the week\n"
+        "🟢 `=diningopen` / `/diningopen` — what's open right now\n"
+        "\n"
+        "📖 `=help dining` for command details",
+    ),
+    (
+        "✧ Utilities & Fun ✧",
+        discord.Color.purple(),
+        "🔒 `=lockin` / `/lockin` — lock yourself out of the server for a set time to focus (can't be undone early)\n"
+        "⏳ `=lockinleft` / `/lockinleft` — check how much time is left on your lock-in\n"
+        "🥰 `=uwu` / `/uwu` — uwu-ify your own message\n"
+        "🫘 `=bean` / `/bean` `<member> <fake rule>` — bean who is misbehaving...\n"
+        "🪙 `=coinflip` /`=flip` / `/coinflip` — flip a coin",
+    ),
+    (
+        "✧ Quotes ✧",
+        discord.Color.teal(),
+        "💬 `=quote` / `/quote` — quote pic of a message\n"
+        "📖 `=quotebook` / `/quotebook` — browse the server's quote book\n"
+        "\n"
+        "📖 `=help quote` for command details",
+    ),
+    (
+        "✧ Reminders ✧",
+        discord.Color.gold(),
+        "⏰ `=reminder` / `/reminder` `<when> <message>` — ping + DM later\n"
+        "📋 `=reminderview` / `/reminderview` — see your upcoming reminders\n"
+        "🗑️ `=remindercancel` / `/remindercancel` — pick one to cancel\n"
+        "\n"
+        "📖 `=help reminder` for command details",
+    ),
+    (
+        "✧ Squad Ping ✧",
+        discord.Color.magenta(),
+        "**Make your own group for classes, hobbies, meetups, and more!**\n"
+        "📋 `=squadpinglist` / `/squadpinglist` `[name]` — see the squads, or who's in one\n"
+        "➕ `=squadpingmanage` / `/squadpingmanage` `add|remove <name>` — join or leave a squad\n"
+        "📣 `=squadping` / `/squadping` `<name>` — ping a squad\n"
+        "✨ `=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a squad\n"
+        "\n"
+        "📖 `=help squadping` for command details",
+    ),
+    (
+        "✧ Birthdays ✧",
+        discord.Color.blurple(),
+        "🎉 `=birthday set` / `/birthday set` `<month> <day>` — save your birthday",
+    ),
+)
+
 
 def _normalize_topic(text: str) -> str:
     """`=help /DiningHours` -> `dininghours`."""
@@ -184,118 +274,9 @@ class HelpCog(commands.Cog, name="Help", description="Shows the categorized Terr
             await self._send_topic(ctx, topic)
             return
 
-        embed = discord.Embed(
-            title="🐾 TerrierBot Commands 🐾",
-            description=(
-                "Use the `=` prefix or `/` slash commands where available!\n"
-                "Want details? Try `=help squadping`, `dining`, `quote` or `reminder`."
-            ),
-            color=discord.Color.red(),
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Moderation ✧",
-            value=(
-                "🐕 `/mywarns` — see your active warnings\n"
-                "📝 `/warnappeal` — appeal one of your warnings\n"
-                "🤫 `/snitch` — send an anonymous, silent alert to the mods\n"
-                "📜 `=rule` / `/rule` `<number>` — show a server rule"
-            ),
-            inline=False,
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Campus ✧",
-            value=(
-                "📚 `=class` / `/class` — look up a BU course from the Bulletin\n"
-                "⭐ `=rmp` / `/rmp` — look up a professor on RateMyProfessors\n"
-                "🐾 `=club` / `/club` — search for BU clubs on Terrier Central\n"
-                "🌦️ `=weather` / `/weather` — today's BU campus forecast\n"
-                "🚨 `=emergency` / `/emergency` — show BU emergency contact numbers"
-            ),
-            inline=False,
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ MBTA ✧",
-            value=(
-                "🚋 `=mbta` / `/mbta` — check how far Green Line trains are\n"
-                "🌈 `=mbtgay` / `/mbtgay` — Pride Train\n"
-                "🍔 `=mburgta` / `/mburgta` — Burger Train\n"
-                "🍺 `=mbeerta` / `/mbeerta` — Guinness Train"
-            ),
-            inline=False,
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Dining ✧",
-            value=(
-                "🍽️ `=dining` / `/dining` `<hall>` — a hall's menu\n"
-                "🕒 `=dininghours` / `/dininghours` `<hall>` — a hall's hours for the week\n"
-                "🟢 `=diningopen` / `/diningopen` — what's open right now\n"
-                "\n"
-                "📖 `=help dining` for command details"
-            ),
-            inline=False,
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Utilities & Fun ✧",
-            value=(
-                "🔒 `=lockin` / `/lockin` — lock yourself out of the server for a set time to focus (can't be undone early)\n"
-                "⏳ `=lockinleft` / `/lockinleft` — check how much time is left on your lock-in\n"
-                "🥰 `=uwu` / `/uwu` — uwu-ify your own message\n"
-                "🫘 `=bean` / `/bean` `<member> <fake rule>` — bean who is misbehaving...\n"
-                "🪙 `=coinflip` /`=flip` / `/coinflip` — flip a coin"
-            ),
-            inline=False,
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Quotes ✧",
-            value=(
-                "💬 `=quote` / `/quote` — quote pic of a message\n"
-                "📖 `=quotebook` / `/quotebook` — browse the server's quote book\n"
-                "\n"
-                "📖 `=help quote` for command details"
-            ),
-            inline=False,
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Reminders ✧",
-            value=(
-                "⏰ `=reminder` / `/reminder` `<when> <message>` — ping + DM later\n"
-                "📋 `=reminderview` / `/reminderview` — see your upcoming reminders\n"
-                "🗑️ `=remindercancel` / `/remindercancel` — pick one to cancel\n"
-                "\n"
-                "📖 `=help reminder` for command details"
-            ),
-            inline=False,
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Squad Ping ✧",
-            value=(
-                "**Make your own group for classes, hobbies, meetups, and more!**\n"
-                "📋 `=squadpinglist` / `/squadpinglist` `[name]` — see the squads, or who's in one\n"
-                "➕ `=squadpingmanage` / `/squadpingmanage` `add|remove <name>` — join or leave a squad\n"
-                "📣 `=squadping` / `/squadping` `<name>` — ping a squad\n"
-                "✨ `=squadpingcreate` / `/squadpingcreate` `<name> <description>` — make a squad\n"
-                "\n"
-                "📖 `=help squadping` for command details"
-            ),
-            inline=False,
-        )
-
-        embed.add_field(
-            name="──── ⋆⁺₊✧✧₊⁺⋆ ────\n✧ Birthdays ✧",
-            value=(
-                "🎉 `=birthday set` / `/birthday set` `<month> <day>` — save your birthday"
-            ),
-            inline=False,
-        )
-
-        embed.set_footer(text=FOOTER_TEXT)
-
-        await ctx.send(embed=embed)
+        embeds = [
+            discord.Embed(title=title, description=text, color=color)
+            for title, color, text in MAIN_SECTIONS
+        ]
+        embeds[-1].set_footer(text=FOOTER_TEXT)
+        await ctx.send(MAIN_HEADER, embeds=embeds)
