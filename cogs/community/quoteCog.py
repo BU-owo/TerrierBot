@@ -10,7 +10,9 @@ import os
 import random
 import re
 import sqlite3
+import threading
 import time
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -43,14 +45,44 @@ SERIF = FONT_DIR / "DejaVuSerif.ttf"
 SERIF_BOLD = FONT_DIR / "DejaVuSerif-Bold.ttf"
 SERIF_ITALIC = FONT_DIR / "DejaVuSerif-Italic.ttf"
 
+# Noto fonts for characters DejaVu doesn't have — mostly kaomoji pieces
+# (ツ ಠ ︵ ༼ ꒰ ᕕ ...). Built/subset by scripts/build_quote_fonts.py.
+FALLBACK_DIR = FONT_DIR / "fallback"
+_FALLBACK_SHARED = (
+    "NotoSans-marks-Regular.ttf",
+    "NotoSansKannada-Regular.ttf",
+    "NotoSansThai-Regular.ttf",
+    "NotoSerifTibetan-marks-Regular.ttf",
+    "NotoSansYi-kaomoji-Regular.ttf",
+    "NotoSansCanadianAboriginal-Regular.ttf",
+)
+
 MESSAGE_LINK_RE = re.compile(
     r"https?://(?:(?:ptb|canary|www)\.)?discord(?:app)?\.com/channels/(\d+)/(\d+)/(\d+)"
 )
 CUSTOM_EMOJI_RE = re.compile(r"<a?:(\w+):\d+>")
-# The bundled font has no color emoji, so these would just render as boxes.
-UNICODE_EMOJI_RE = re.compile(
-    "[\U0001F000-\U0001FAFF\U0001F1E6-\U0001F1FF️‍⃣]+"
-)
+# The bundled fonts have no color emoji, so unicode emoji get swapped for
+# their :name: instead (see emoji_to_names), like custom emoji already are.
+# Discord's shortcode where it's shorter/more familiar than the Unicode name;
+# everything else uses the Unicode name (💀 -> :skull:).
+EMOJI_ALIASES = {
+    "😭": "sob", "😂": "joy", "🤣": "rofl", "🙏": "pray", "👍": "thumbsup",
+    "👎": "thumbsdown", "😍": "heart_eyes", "😊": "blush", "🙂": "slight_smile",
+    "😅": "sweat_smile", "🤔": "thinking", "😩": "weary", "💯": "100",
+    "😎": "sunglasses", "😔": "pensive", "😤": "triumph", "🤡": "clown",
+    "🙄": "rolling_eyes", "😡": "rage", "🥺": "pleading_face", "😏": "smirk",
+    "😬": "grimacing", "🫡": "saluting_face", "😮\u200d💨": "face_exhaling",
+    "❤": "heart", "🧡": "orange_heart", "💜": "purple_heart", "⭐": "star",
+    "✅": "white_check_mark", "❌": "x", "💻": "computer",
+    "🏳️\u200d🌈": "rainbow_flag", "🏳️\u200d⚧️": "transgender_flag",
+}
+# Invisible emoji plumbing: variation selectors, ZWJ, keycap, skin tones,
+# and the tag characters used by subdivision flags.
+_EMOJI_INVISIBLE_RE = re.compile("[\ufe0e\ufe0f\u200d\u20e3\U0001F3FB-\U0001F3FF\U000E0020-\U000E007F]")
+_EMOJI_SEQUENCE_ALIASES = [
+    (seq, alias) for seq, alias in EMOJI_ALIASES.items() if len(_EMOJI_INVISIBLE_RE.sub("", seq)) > 1
+]
+_FLAG_RE = re.compile("[\U0001F1E6-\U0001F1FF]{2}")
 
 
 # ============================================
@@ -67,11 +99,49 @@ class QuoteData:
     message_id: int
 
 
+def _emoji_name(ch: str) -> str:
+    alias = EMOJI_ALIASES.get(ch)
+    if alias:
+        return alias
+    name = unicodedata.name(ch, "")
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "emoji"
+
+
+def _drawable(ch: str) -> bool:
+    """Whether some bundled font (main or fallback) can draw `ch`."""
+    return any(_has_glyph(str(p), ch) for p in (SANS, SERIF, *_fallback_chain(SANS)))
+
+
+def emoji_to_names(text: str) -> str:
+    """Swap each unicode emoji for :name: (💀 -> :skull:, 🇺🇸 -> :flag_us:),
+    since the fonts can't draw them. Symbols a bundled font CAN draw (❤ ★ ✓)
+    are left alone; anything else in the emoji/symbol ranges gets named."""
+    if text.isascii():
+        return text
+    # Multi-emoji sequences first (😮‍💨 🏳️‍🌈), before the joiners get stripped.
+    for seq, alias in _EMOJI_SEQUENCE_ALIASES:
+        if seq in text:
+            text = text.replace(seq, f":{alias}:")
+    text = _FLAG_RE.sub(
+        lambda m: ":flag_" + "".join(chr(ord(c) - 0x1F1E6 + ord("a")) for c in m.group()) + ":", text
+    )
+    text = _EMOJI_INVISIBLE_RE.sub("", text)
+    out = []
+    for ch in text:
+        if ch.isascii():
+            out.append(ch)
+        elif 0x1F000 <= ord(ch) <= 0x1FAFF or (unicodedata.category(ch) == "So" and not _drawable(ch)):
+            out.append(f":{_emoji_name(ch)}:")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def prepare_text(raw: str) -> str:
     """clean_content in, render-ready text out: custom emoji become :name:,
-    unicode emoji get dropped, whitespace tidied, long stuff truncated."""
+    unicode emoji become :name: too, whitespace tidied, long stuff truncated."""
     text = CUSTOM_EMOJI_RE.sub(r":\1:", raw)
-    text = UNICODE_EMOJI_RE.sub("", text)
+    text = emoji_to_names(text)
     text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines())
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     if len(text) > MAX_QUOTE_CHARS:
@@ -80,16 +150,159 @@ def prepare_text(raw: str) -> str:
 
 
 @lru_cache(maxsize=128)
-def _font(path: Path, size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(path), size)
+# ============================================
+# Text with fallback fonts
+# ============================================
+# Pillow draws a whole string with one font, so any character that font
+# lacks comes out as a box. RichFont splits text into runs, each drawn with
+# the first font in the chain that has those characters, all sitting on the
+# primary font's baseline. Text the primary font fully covers (nearly every
+# quote) takes a single-run fast path that draws exactly like plain Pillow.
+
+def _fallback_chain(path: Path) -> tuple[Path, ...]:
+    bold = path in (SANS_BOLD, SERIF_BOLD)
+    # The other DejaVu first: Serif lacks ❤ ★ ✓ that Sans has, Sans lacks ᴥ
+    # that Serif has, and staying in-family looks the most natural.
+    sibling = {
+        SANS: (SERIF,),
+        SERIF: (SANS,),
+        SERIF_ITALIC: (SERIF, SANS),
+        SANS_BOLD: (SERIF_BOLD,),
+        SERIF_BOLD: (SANS_BOLD,),
+    }.get(path, ())
+    jp = FALLBACK_DIR / ("NotoSansJP-kaomoji-Bold.ttf" if bold else "NotoSansJP-kaomoji-Regular.ttf")
+    chain = (*sibling, jp, *(FALLBACK_DIR / name for name in _FALLBACK_SHARED))
+    return tuple(p for p in chain if p.exists())
 
 
-def _line_height(font: ImageFont.FreeTypeFont, spacing: float) -> int:
+_glyph_lock = threading.Lock()
+_glyph_probes: dict[str, tuple[ImageFont.FreeTypeFont, tuple]] = {}
+_UNMAPPED = "\U0010FFFD"  # plane-16 private use: no font maps it, so it renders .notdef
+
+
+def _mask_key(font: ImageFont.FreeTypeFont, ch: str) -> tuple:
+    mask = font.getmask(ch)
+    return mask.size, bytes(mask)
+
+
+@lru_cache(maxsize=65536)
+def _has_glyph(path: str, ch: str) -> bool:
+    """Whether the font at `path` actually has `ch`, i.e. doesn't render it as
+    its .notdef box. Pillow exposes no cmap, so this compares rendered masks
+    once per (font, char) and caches the answer. Renders run in worker
+    threads, hence the lock around the shared probe fonts."""
+    with _glyph_lock:
+        probe = _glyph_probes.get(path)
+        if probe is None:
+            font = ImageFont.truetype(path, 32)
+            probe = (font, _mask_key(font, _UNMAPPED))
+            _glyph_probes[path] = probe
+        font, notdef = probe
+        return _mask_key(font, ch) != notdef
+
+
+_JOINERS = {"\u200d", "\ufe0e", "\ufe0f"}
+
+
+def _clusters(text: str) -> list[str]:
+    """Split into base character + any combining marks / joiners after it, so
+    a mark like the ͜ in ( ͡° ͜ʖ ͡°) stays with its base and the two get drawn
+    (and letter-spaced) as one unit."""
+    out: list[str] = []
+    for ch in text:
+        if out and (unicodedata.combining(ch) or ch in _JOINERS or out[-1][-1] == "\u200d"):
+            out[-1] += ch
+        else:
+            out.append(ch)
+    return out
+
+
+class RichFont:
+    """A DejaVu font at one size plus its fallback chain. Duck-types the bits
+    of FreeTypeFont the renderers use (size, getmetrics, getlength) and adds
+    draw() in place of ImageDraw.text()."""
+
+    def __init__(self, path: Path, size: int):
+        # Paths as str: they're hashed on every _has_glyph cache lookup.
+        self.path = str(path)
+        self.size = size
+        self.primary = ImageFont.truetype(self.path, size)
+        self._ascent = self.primary.getmetrics()[0]
+        self._chain = tuple(str(p) for p in _fallback_chain(path))
+        self._loaded: dict[str, ImageFont.FreeTypeFont] = {}
+        self._runs: dict[str, list[tuple[str, ImageFont.FreeTypeFont]]] = {}
+        # The wrap/fit loops (and sunset's per-letter tracking) measure the
+        # same strings over and over; a font object only lives for one render.
+        self._lengths: dict[str, float] = {}
+
+    def getmetrics(self) -> tuple[int, int]:
+        return self.primary.getmetrics()
+
+    def _load(self, path: str) -> ImageFont.FreeTypeFont:
+        font = self._loaded.get(path)
+        if font is None:
+            font = self._loaded[path] = ImageFont.truetype(path, self.size)
+        return font
+
+    def _font_for(self, cluster: str) -> ImageFont.FreeTypeFont:
+        if (len(cluster) == 1 and cluster.isspace()) or all(_has_glyph(self.path, c) for c in cluster):
+            return self.primary
+        partial = None
+        for path in self._chain:
+            if all(_has_glyph(path, c) for c in cluster):
+                return self._load(path)
+            if partial is None and _has_glyph(path, cluster[0]):
+                partial = path
+        # Nothing has every char: at least get the base character right.
+        return self._load(partial) if partial is not None else self.primary
+
+    def runs(self, text: str) -> list[tuple[str, ImageFont.FreeTypeFont]]:
+        cached = self._runs.get(text)
+        if cached is not None:
+            return cached
+        if all(ch.isspace() or _has_glyph(self.path, ch) for ch in text):
+            runs = [(text, self.primary)]
+        else:
+            runs = []
+            for cluster in _clusters(text):
+                font = self._font_for(cluster)
+                if runs and runs[-1][1] is font:
+                    runs[-1] = (runs[-1][0] + cluster, font)
+                else:
+                    runs.append((cluster, font))
+        self._runs[text] = runs
+        return runs
+
+    def getlength(self, text: str) -> float:
+        length = self._lengths.get(text)
+        if length is None:
+            length = self._lengths[text] = sum(font.getlength(run) for run, font in self.runs(text))
+        return length
+
+    def draw(self, draw: ImageDraw.ImageDraw, xy: tuple[float, float], text: str, fill) -> None:
+        """Like draw.text(xy, text, font=..., fill=fill) with the default
+        top-left anchor, but each run is placed on the primary baseline."""
+        runs = self.runs(text)
+        if len(runs) == 1 and runs[0][1] is self.primary:
+            draw.text(xy, text, font=self.primary, fill=fill)
+            return
+        x, y = xy
+        baseline = y + self._ascent
+        for run, font in runs:
+            draw.text((x, baseline), run, font=font, fill=fill, anchor="ls")
+            x += font.getlength(run)
+
+
+def _font(path: Path, size: int) -> RichFont:
+    return RichFont(path, size)
+
+
+def _line_height(font: RichFont, spacing: float) -> int:
     ascent, descent = font.getmetrics()
     return int((ascent + descent) * spacing)
 
 
-def _ellipsize(text: str, font: ImageFont.FreeTypeFont, max_w: float) -> str:
+def _ellipsize(text: str, font: RichFont, max_w: float) -> str:
     if font.getlength(text) <= max_w:
         return text
     while text and font.getlength(text + "…") > max_w:
@@ -97,7 +310,7 @@ def _ellipsize(text: str, font: ImageFont.FreeTypeFont, max_w: float) -> str:
     return text.rstrip() + "…"
 
 
-def _wrap(text: str, font: ImageFont.FreeTypeFont, max_w: float) -> list[str]:
+def _wrap(text: str, font: RichFont, max_w: float) -> list[str]:
     lines: list[str] = []
     for para in text.split("\n"):
         if not para:
@@ -131,7 +344,7 @@ def _fit(
     max_size: int,
     min_size: int,
     spacing: float = 1.25,
-) -> tuple[ImageFont.FreeTypeFont, list[str], int]:
+) -> tuple[RichFont, list[str], int]:
     """Biggest font size where the wrapped text fits the box. If even the
     smallest size overflows, cut it off with an ellipsis."""
     for size in range(max_size, min_size - 1, -2):
@@ -150,7 +363,7 @@ def _fit(
     return font, lines, lh
 
 
-def _fit_line(text: str, font_path: Path, max_w: float, max_size: int, min_size: int) -> tuple[ImageFont.FreeTypeFont, str]:
+def _fit_line(text: str, font_path: Path, max_w: float, max_size: int, min_size: int) -> tuple[RichFont, str]:
     for size in range(max_size, min_size - 1, -1):
         font = _font(font_path, size)
         if font.getlength(text) <= max_w:
@@ -204,7 +417,7 @@ def _gradient(stops: list[tuple[int, int, int]], diag: float = 0.6) -> Image.Ima
 # ============================================
 
 def _items_bounds(
-    items: list[tuple[float, float, float, ImageFont.FreeTypeFont]], dx: float, dy: float
+    items: list[tuple[float, float, float, RichFont]], dx: float, dy: float
 ) -> tuple[float, float, float, float]:
     """Box around (x, y, width, font) text runs, shifted by the shadow offset."""
     x0 = min(x for x, _, _, _ in items)
@@ -268,7 +481,7 @@ def _quote_block(
     total = len(lines) * lh + footer_h
     y = (HEIGHT - total) / 2
 
-    items: list[tuple[float, float, str, ImageFont.FreeTypeFont, tuple[int, int, int]]] = []
+    items: list[tuple[float, float, str, RichFont, tuple[int, int, int]]] = []
     for line in lines:
         items.append((cx - font.getlength(line) / 2, y, line, font, text_color))
         y += lh
@@ -282,13 +495,13 @@ def _quote_block(
 
         def paint(sd: ImageDraw.ImageDraw, ox: int, oy: int) -> None:
             for x, y, text, f, _ in items:
-                sd.text((x + 3 - ox, y + 3 - oy), text, font=f, fill=(40, 0, 30, 150))
+                f.draw(sd, (x + 3 - ox, y + 3 - oy), text, (40, 0, 30, 150))
 
         _paste_blurred(img, bounds, 4, paint)
 
     draw = ImageDraw.Draw(img)
     for x, y, text, f, color in items:
-        draw.text((x, y), text, font=f, fill=color)
+        f.draw(draw, (x, y), text, color)
 
 
 def render_classic(q: QuoteData) -> Image.Image:
@@ -309,13 +522,14 @@ def _sunset_background() -> Image.Image:
         return im.convert("RGB")
 
 
-def _tracked_width(text: str, font: ImageFont.FreeTypeFont, tracking: float) -> float:
+def _tracked_width(text: str, font: RichFont, tracking: float) -> float:
     if not text:
         return 0.0
-    return sum(font.getlength(ch) for ch in text) + tracking * (len(text) - 1)
+    clusters = _clusters(text)
+    return sum(font.getlength(c) for c in clusters) + tracking * (len(clusters) - 1)
 
 
-def _tracked_ellipsize(text: str, font: ImageFont.FreeTypeFont, tracking: float, max_w: float) -> str:
+def _tracked_ellipsize(text: str, font: RichFont, tracking: float, max_w: float) -> str:
     if _tracked_width(text, font, tracking) <= max_w:
         return text
     while text and _tracked_width(text + "…", font, tracking) > max_w:
@@ -323,7 +537,7 @@ def _tracked_ellipsize(text: str, font: ImageFont.FreeTypeFont, tracking: float,
     return text.rstrip() + "…"
 
 
-def _tracked_wrap(text: str, font: ImageFont.FreeTypeFont, tracking: float, max_w: float) -> list[str]:
+def _tracked_wrap(text: str, font: RichFont, tracking: float, max_w: float) -> list[str]:
     lines: list[str] = []
     for para in text.split("\n"):
         current = ""
@@ -345,10 +559,10 @@ def _tracked_wrap(text: str, font: ImageFont.FreeTypeFont, tracking: float, max_
     return lines
 
 
-def _draw_tracked(draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font: ImageFont.FreeTypeFont, tracking: float, fill) -> None:
-    for ch in text:
-        draw.text((x, y), ch, font=font, fill=fill)
-        x += font.getlength(ch) + tracking
+def _draw_tracked(draw: ImageDraw.ImageDraw, x: float, y: float, text: str, font: RichFont, tracking: float, fill) -> None:
+    for cluster in _clusters(text):
+        font.draw(draw, (x, y), cluster, fill)
+        x += font.getlength(cluster) + tracking
 
 
 def render_sunset(q: QuoteData) -> Image.Image:
@@ -459,9 +673,9 @@ def render_last_words(q: QuoteData) -> Image.Image:
     draw = ImageDraw.Draw(img)
     dark, light = (52, 54, 60), (190, 193, 198)
 
-    def engraved(x: float, y: float, text: str, font: ImageFont.FreeTypeFont) -> None:
-        draw.text((x + 1, y + 2), text, font=font, fill=light)
-        draw.text((x, y), text, font=font, fill=dark)
+    def engraved(x: float, y: float, text: str, font: RichFont) -> None:
+        font.draw(draw, (x + 1, y + 2), text, light)
+        font.draw(draw, (x, y), text, dark)
 
     cx = (sx0 + sx1) / 2
     head_font, head = _fit_line(f"here lies @{q.username}", SERIF_BOLD, 470, 38, 16)
@@ -512,19 +726,19 @@ def render_greentext(q: QuoteData) -> Image.Image:
     name_font, name = _fit_line(q.display_name, SANS_BOLD, 420, 22, 14)
     stamp = q.created_at.astimezone(EASTERN).strftime("%m/%d/%y(%a)%H:%M:%S")
     x = 44
-    draw.text((x, 42), name, font=name_font, fill=name_green)
+    name_font.draw(draw, (x, 42), name, name_green)
     x += name_font.getlength(name) + 12
-    draw.text((x, 42), f"{stamp} No.{q.message_id}", font=header_font, fill=maroon)
+    header_font.draw(draw, (x, 42), f"{stamp} No.{q.message_id}", maroon)
 
     small = _font(SANS, 16)
-    draw.text((44, 82), f"File: {q.username}.png (170x170)", font=small, fill=maroon)
+    small.draw(draw, (44, 82), f"File: {q.username}.png (170x170)", maroon)
     img.paste(_avatar(q, 170), (44, 110))
 
     tx0, tx1, ty0, ty1 = 240, WIDTH - 50, 110, HEIGHT - 44
     font, lines, lh = _fit("\n".join(_greentext_lines(q)), SANS, tx1 - tx0, ty1 - ty0, 38, 15, spacing=1.3)
     y = ty0
     for line in lines:
-        draw.text((tx0, y), line, font=font, fill=green)
+        font.draw(draw, (tx0, y), line, green)
         y += lh
     return img
 
@@ -556,6 +770,9 @@ class Rendered:
 def render_bytes(style: str, q: QuoteData) -> tuple[bytes, str, float, float]:
     """Render + encode. Returns (data, filename, render_ms, encode_ms)."""
     t0 = time.perf_counter()
+    # Display names can have emoji too, and book entries saved before emoji
+    # were named still carry them in the name — name them at draw time.
+    q = replace(q, display_name=emoji_to_names(q.display_name))
     img = STYLES[style].render(q)
     t1 = time.perf_counter()
     buf = io.BytesIO()
