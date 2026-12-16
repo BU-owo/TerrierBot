@@ -1,3 +1,4 @@
+import re
 import shelve
 from typing import Optional
 
@@ -5,6 +6,17 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from bot import TerrierBot, Context
+from ..logging.logConfig import MOD_ROLE_ID
+
+MESSAGE_LINK_PATTERN = re.compile(
+    r"https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/(\d+)/(\d+)/(\d+)"
+)
+
+
+def _is_mod(interaction: discord.Interaction) -> bool:
+    return isinstance(interaction.user, discord.Member) and any(
+        r.id == MOD_ROLE_ID for r in interaction.user.roles
+    )
 
 # Seed preset — only used the first time the bot ever runs with no shelve
 # data yet. After that, self.presets (loaded from shelve) is the source of
@@ -74,6 +86,43 @@ class RoleButtonView(discord.ui.View):
             message = "I couldn't update your role. Please let a mod know."
 
         await interaction.response.send_message(message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+class EditPresetModal(discord.ui.Modal):
+    """Pre-filled with the preset's current text so fixing a typo is a
+    one-word change, and so the description can keep its line breaks
+    (slash-command string options can't contain newlines)."""
+
+    def __init__(self, cog: "ReactionRoleCog", preset: str, link_ids: Optional[tuple[int, int, int]]):
+        super().__init__(title=f"Edit preset: {preset}"[:45])
+        self.cog = cog
+        self.preset = preset
+        self.link_ids = link_ids
+        data = cog.presets[preset]
+
+        self.title_input = discord.ui.TextInput(
+            label="Embed title", default=data.get("title") or "", max_length=256, required=False
+        )
+        self.description_input = discord.ui.TextInput(
+            label="Embed description", style=discord.TextStyle.paragraph,
+            default=data["description"], max_length=4000,
+        )
+        self.emoji_input = discord.ui.TextInput(
+            label="Add-role button emoji", default=data["emoji"], max_length=100
+        )
+        self.add_item(self.title_input)
+        self.add_item(self.description_input)
+        self.add_item(self.emoji_input)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.cog._apply_preset_edit(
+            interaction,
+            self.preset,
+            self.link_ids,
+            title=self.title_input.value.strip(),
+            description=self.description_input.value,
+            emoji=self.emoji_input.value.strip(),
+        )
 
 
 async def setup(bot: TerrierBot):
@@ -170,3 +219,120 @@ class ReactionRoleCog(commands.Cog, name="ReactionRole", description="Self-assig
         await interaction.response.send_message(
             f"Registered preset `{name}`. Post it with `/reactionrole preset:{name}`.", ephemeral=True
         )
+
+    @app_commands.command(
+        name="editreactionrole",
+        description="Edit a button role preset's text/emoji, and optionally an already-posted message (mod only).",
+    )
+    @app_commands.describe(
+        preset="Which preset to edit",
+        message_link="Link to a posted message for this preset to update too (right-click it → Copy Message Link)",
+    )
+    @app_commands.autocomplete(preset=_preset_autocomplete)
+    @app_commands.guild_only()
+    @app_commands.check(_is_mod)
+    async def editreactionrole(
+        self, interaction: discord.Interaction, preset: str, message_link: Optional[str] = None
+    ):
+        if preset not in self.presets:
+            await interaction.response.send_message(f"No preset named `{preset}`.", ephemeral=True)
+            return
+
+        # Only the link's format is checked here — a modal has to be the
+        # interaction's first response, so fetching the message waits until
+        # the form is submitted.
+        link_ids = None
+        if message_link:
+            match = MESSAGE_LINK_PATTERN.search(message_link)
+            if match is None:
+                await interaction.response.send_message(
+                    "that doesn't look like a message link — right-click the message → **Copy Message Link**.",
+                    ephemeral=True,
+                )
+                return
+            link_ids = tuple(int(g) for g in match.groups())
+            if link_ids[0] != interaction.guild_id:
+                await interaction.response.send_message("that message isn't in this server.", ephemeral=True)
+                return
+
+        await interaction.response.send_modal(EditPresetModal(self, preset, link_ids))
+
+    async def _apply_preset_edit(
+        self,
+        interaction: discord.Interaction,
+        preset: str,
+        link_ids: Optional[tuple[int, int, int]],
+        *,
+        title: str,
+        description: str,
+        emoji: str,
+    ) -> None:
+        data = self.presets.get(preset)
+        if data is None:
+            await interaction.response.send_message(f"preset `{preset}` no longer exists.", ephemeral=True)
+            return
+
+        parsed_emoji = discord.PartialEmoji.from_str(emoji)
+        if parsed_emoji.id is not None and discord.utils.get(self.bot.emojis, id=parsed_emoji.id) is None:
+            await interaction.response.send_message(
+                "I can't find that custom emoji — make sure it's from a server I'm in. Nothing was changed.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        # role_id is deliberately not editable: the buttons' custom_ids are
+        # built from it, so changing it would break every posted message.
+        new_data = {**data, "title": title or None, "description": description, "emoji": str(parsed_emoji)}
+        self.presets[preset] = new_data
+        self._save_presets()
+        # Re-register so the persistent view's button emoji matches on future posts.
+        self.bot.add_view(RoleButtonView(new_data))
+
+        if link_ids is None:
+            await interaction.followup.send(
+                f"updated preset `{preset}`. future `/reactionrole` posts will use the new text. "
+                f"(already-posted messages weren't touched — rerun with `message_link` to fix one.)",
+                ephemeral=True,
+            )
+            return
+
+        _, channel_id, message_id = link_ids
+        result = await self._edit_posted_message(interaction.guild, channel_id, message_id, new_data)
+        await interaction.followup.send(f"updated preset `{preset}`. {result}", ephemeral=True)
+
+    async def _edit_posted_message(
+        self, guild: discord.Guild, channel_id: int, message_id: int, data: dict
+    ) -> str:
+        channel = guild.get_channel_or_thread(channel_id)
+        if channel is None:
+            try:
+                channel = await guild.fetch_channel(channel_id)
+            except discord.HTTPException:
+                return "couldn't find that message's channel, so the posted message wasn't changed."
+        try:
+            message = await channel.fetch_message(message_id)
+        except discord.HTTPException:
+            return "couldn't find that message, so it wasn't changed."
+
+        if message.author.id != self.bot.user.id:
+            return "that message wasn't posted by me, so I can't edit it."
+
+        # Make sure the link points at a message for THIS preset, not some
+        # other bot post or a different preset's buttons.
+        expected = f"reactionrole:{data['role_id']}:add"
+        custom_ids = {
+            getattr(child, "custom_id", None)
+            for row in message.components
+            for child in getattr(row, "children", [])
+        }
+        if expected not in custom_ids:
+            return "that message isn't a post of this preset, so it wasn't changed."
+
+        embed = discord.Embed(title=data.get("title"), description=data["description"], color=discord.Color.blurple())
+        try:
+            await message.edit(embed=embed, view=RoleButtonView(data))
+        except discord.HTTPException:
+            return "couldn't edit the posted message (missing permissions?)."
+        return f"the posted message was fixed too: {message.jump_url}"
