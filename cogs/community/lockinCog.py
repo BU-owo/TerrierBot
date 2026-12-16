@@ -6,7 +6,7 @@ from discord.ext import commands, tasks
 import re
 import shelve
 import time
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from ..logging.logConfig import LogChannels, LogColors, MAIN_GUILD_ID, MOD_ROLE_ID, get_log_channel, is_restricted_guild, suppress_role_log, user_line
 
@@ -175,6 +175,54 @@ class LockinCog(commands.Cog):
         except discord.HTTPException:
             pass
 
+    # ---------- role swaps ----------
+    # Member.add_roles()/remove_roles() default to atomic=True, which sends
+    # one HTTP request PER ROLE, back to back — for a member with a dozen
+    # roles that's a dozen sequential calls on a rate-limited route, which
+    # is what made /lockin hang for several seconds. Member.edit(roles=...)
+    # replaces the whole role set in a single PATCH (and fires a single
+    # on_member_update, so one suppress_role_log() covers it).
+
+    @staticmethod
+    def _is_untouchable(role: discord.Role) -> bool:
+        """Roles a bot can't add/remove (or that can't be assigned at all):
+        @everyone, the Discord-managed booster role, and any other managed
+        (integration/bot) role. These are left in place through a lock-in."""
+        return role.is_default() or role.managed or role.id == BOOST_ROLE_ID
+
+    async def _restore_roles(
+        self, member: discord.Member, *, lockin_role_id: int, roles_to_restore: list[discord.Role]
+    ) -> None:
+        kept = [r for r in member.roles if not r.is_default() and r.id != lockin_role_id]
+        new_roles = list({r.id: r for r in kept + roles_to_restore}.values())
+
+        suppress_role_log(member.id)
+        try:
+            await member.edit(roles=new_roles, reason="Lock-in period ended — restoring roles")
+            return
+        except discord.HTTPException:
+            pass
+
+        # The single PATCH is all-or-nothing, so one saved role the bot can no
+        # longer assign (e.g. moved above the bot's top role since) would
+        # block the whole restore. Fall back to one call per role so every
+        # role that CAN come back does.
+        lockin_role = member.guild.get_role(lockin_role_id)
+        if lockin_role is not None and lockin_role in member.roles:
+            suppress_role_log(member.id)
+            try:
+                await member.remove_roles(lockin_role, reason="Lock-in period ended")
+            except discord.HTTPException:
+                pass
+        for role in roles_to_restore:
+            if role in member.roles:
+                continue
+            suppress_role_log(member.id)
+            try:
+                await member.add_roles(role, reason="Lock-in period ended — restoring roles")
+            except discord.HTTPException:
+                pass
+
     # ---------- background task ----------
 
     @tasks.loop(seconds=60)
@@ -198,14 +246,6 @@ class LockinCog(commands.Cog):
                 except discord.NotFound:
                     continue
 
-            role = guild.get_role(entry["role_id"])
-            if role and role in member.roles:
-                suppress_role_log(member.id)
-                try:
-                    await member.remove_roles(role, reason="Lock-in period ended")
-                except discord.HTTPException:
-                    pass
-
             # Restore whatever roles were stashed when the lock-in started.
             # A saved role ID that no longer resolves (deleted since then) is
             # skipped rather than erroring.
@@ -213,12 +253,7 @@ class LockinCog(commands.Cog):
             roles_to_restore = [
                 r for rid in saved_role_ids if (r := guild.get_role(rid)) is not None
             ]
-            if roles_to_restore:
-                suppress_role_log(member.id)
-                try:
-                    await member.add_roles(*roles_to_restore, reason="Lock-in period ended — restoring roles")
-                except discord.HTTPException:
-                    pass
+            await self._restore_roles(member, lockin_role_id=entry["role_id"], roles_to_restore=roles_to_restore)
 
             await self._log_lockin_end(member, restored_roles=roles_to_restore)
 
@@ -235,103 +270,154 @@ class LockinCog(commands.Cog):
         await self.bot.wait_until_ready()
 
     # ---------- commands ----------
+    # =lockin and /lockin share _run_lockin(); each just supplies how to
+    # acknowledge (once all checks pass, before the role swap) and how to
+    # reply. Slash replies are ephemeral; prefix replies are public, which is
+    # fine — the invocation itself was public.
 
-    @commands.hybrid_command(
-        name="lockin",
-        description="Lock yourself out of server access for a set time to focus. Cannot be undone early."
-    )
-    @app_commands.describe(duration="e.g. 30m, 2h, 1d, 1d2h30m")
-    async def lockin(self, ctx: commands.Context, duration: str):
+    async def _run_lockin(
+        self,
+        member: discord.Member,
+        guild: discord.Guild,
+        duration: str,
+        *,
+        ack: Callable[[], Awaitable[None]],
+        respond: Callable[[str], Awaitable[None]],
+    ) -> None:
         # Mods get a longer-duration, mod-only lock-in with its own early-stop
         # command — point them there instead of the self-service version.
-        if isinstance(ctx.author, discord.Member) and any(r.id == MOD_ROLE_ID for r in ctx.author.roles):
-            await ctx.reply("mods should use `/modlockin` instead.", ephemeral=True)
+        if any(r.id == MOD_ROLE_ID for r in member.roles):
+            await respond("mods should use `/modlockin` instead.")
             return
 
-        user_id = str(ctx.author.id)
+        user_id = str(member.id)
 
         # Held from the "already locked in" check through the write to
-        # self.lockins below, so two concurrent /lockin invocations for the
+        # self.lockins below, so two concurrent lock-in invocations for the
         # same user can't both pass the check before either has written —
         # without this, the second call's shorter saved_role_ids would
         # overwrite the first's, losing roles on restore.
         async with self._lockin_lock(user_id):
             if user_id in self.lockins:
                 end_ts = int(self.lockins[user_id]["end_timestamp"])
-                await ctx.reply(
+                await respond(
                     f"you're already locked in — ends <t:{end_ts}:R> (<t:{end_ts}:F>). "
-                    f"can't stack or extend it, gotta ride it out.",
-                    ephemeral=True
+                    f"can't stack or extend it, gotta ride it out."
                 )
                 return
 
             seconds = parse_duration(duration)
             if seconds is None:
-                await ctx.reply(
-                    "couldn't understand that duration. try something like `30m`, `2h`, `1d`, or `1d2h30m`.",
-                    ephemeral=True
-                )
+                await respond("couldn't understand that duration. try something like `30m`, `2h`, `1d`, or `1d2h30m`.")
                 return
-
             if seconds < MIN_SECONDS:
-                await ctx.reply("minimum lock-in is 5 minutes.", ephemeral=True)
+                await respond("minimum lock-in is 5 minutes.")
                 return
             if seconds > MAX_SECONDS:
-                await ctx.reply("maximum lock-in is 7 days.", ephemeral=True)
+                await respond("maximum lock-in is 7 days.")
                 return
 
-            role = ctx.guild.get_role(LOCKIN_ROLE_ID)
+            role = guild.get_role(LOCKIN_ROLE_ID)
             if role is None:
-                await ctx.reply("lock-in role not found on this server — ping a mod.", ephemeral=True)
+                await respond("lock-in role not found on this server — ping a mod.")
                 return
 
-            # All checks passed — defer now. The role-strip, role-add, shelve
-            # write, and member-log send below are several sequential network
-            # calls, which combined can outrun Discord's 3-second interaction
-            # ack window and make the final reply below fail with a 404
-            # Unknown interaction even though the lock-in itself went through.
-            await ctx.defer(ephemeral=True)
+            # All checks passed — acknowledge right away so the user knows it
+            # registered before the (network-bound) role swap.
+            await ack()
 
             end_ts = int(time.time() + seconds)
 
-            # Stash the member's current roles (minus @everyone, which can't
-            # be assigned/removed directly, and minus the booster role, which
-            # is Discord-managed and can't be touched by a bot at all —
-            # including it here would fail the whole batched remove_roles()
-            # call below) so they can be restored when the lock-in ends, then
-            # strip them — otherwise other roles' channel access would defeat
-            # the point of locking out server access.
-            current_roles = [r for r in ctx.author.roles if not r.is_default() and r.id != BOOST_ROLE_ID]
+            # Stash the member's current roles so they can be restored when
+            # the lock-in ends, then swap them all for the lock-in role in a
+            # single request — otherwise other roles' channel access would
+            # defeat the point of locking out server access. Roles the bot
+            # can't touch (@everyone, booster, other managed roles) stay put.
+            current_roles = [r for r in member.roles if not self._is_untouchable(r)]
             saved_role_ids = [r.id for r in current_roles]
+            kept_roles = [r for r in member.roles if not r.is_default() and self._is_untouchable(r)]
 
+            suppress_role_log(member.id)
             try:
-                if current_roles:
-                    suppress_role_log(ctx.author.id)
-                    await ctx.author.remove_roles(
-                        *current_roles, reason="Lock-in requested — roles stashed until lock-in ends"
-                    )
-                suppress_role_log(ctx.author.id)
-                await ctx.author.add_roles(role, reason="Lock-in requested")
+                await member.edit(
+                    roles=kept_roles + [role],
+                    reason="Lock-in requested — roles stashed until lock-in ends",
+                )
             except discord.HTTPException:
-                await ctx.send("couldn't assign the role — ping a mod.", ephemeral=True)
+                await respond("couldn't assign the role — ping a mod.")
                 return
 
             self.lockins[user_id] = {
-                "guild_id": ctx.guild.id,
+                "guild_id": guild.id,
                 "role_id": LOCKIN_ROLE_ID,
                 "end_timestamp": end_ts,
                 "saved_role_ids": saved_role_ids,
             }
             self._save_lockins()
 
-        await self._log_lockin_start(ctx.author, seconds=seconds, end_ts=end_ts, removed_roles=current_roles)
-        await self._announce_lockin(ctx.author, end_ts=end_ts)
-
-        await ctx.send(
+        # Confirm first; the log embed and announcement are bookkeeping the
+        # user doesn't need to wait on.
+        await respond(
             f"locked in for {format_duration(seconds)}. ends <t:{end_ts}:F> (<t:{end_ts}:R>). "
-            f"no take-backs, good luck 🔒",
-            ephemeral=True
+            f"no take-backs, good luck 🔒"
         )
+
+        await asyncio.gather(
+            self._log_lockin_start(member, seconds=seconds, end_ts=end_ts, removed_roles=current_roles),
+            self._announce_lockin(member, end_ts=end_ts),
+        )
+
+    @commands.command(name="lockin")
+    @commands.guild_only()
+    async def lockin_prefix(self, ctx: commands.Context, *, duration: str = ""):
+        """Lock yourself out of server access for a set time to focus. Cannot be undone early."""
+        async def ack() -> None:
+            # Instant visual feedback while the role swap runs.
+            try:
+                await ctx.message.add_reaction("🔒")
+            except discord.HTTPException:
+                pass
+
+        async def respond(text: str) -> None:
+            try:
+                await ctx.reply(text, mention_author=False)
+            except discord.HTTPException:
+                pass
+
+        if not duration.strip():
+            await respond("usage: `=lockin <duration>` — e.g. `=lockin 30m`, `=lockin 2h`, `=lockin 1d2h30m`.")
+            return
+
+        await self._run_lockin(ctx.author, ctx.guild, duration, ack=ack, respond=respond)
+
+    @app_commands.command(
+        name="lockin",
+        description="Lock yourself out of server access for a set time to focus. Cannot be undone early."
+    )
+    @app_commands.describe(duration="e.g. 30m, 2h, 1d, 1d2h30m")
+    @app_commands.guild_only()
+    async def lockin(self, interaction: discord.Interaction, duration: str):
+        member = interaction.user
+        guild = interaction.guild
+        if not isinstance(member, discord.Member) or guild is None:
+            await interaction.response.send_message("this only works in the server.", ephemeral=True)
+            return
+
+        async def ack() -> None:
+            # Visible text instead of a silent defer's "thinking…"; edited
+            # into the final confirmation (or error) by respond() below.
+            await interaction.response.send_message("locking you in… 🔒", ephemeral=True)
+
+        async def respond(text: str) -> None:
+            try:
+                if interaction.response.is_done():
+                    await interaction.edit_original_response(content=text)
+                else:
+                    await interaction.response.send_message(text, ephemeral=True)
+            except discord.HTTPException:
+                pass
+
+        await self._run_lockin(member, guild, duration, ack=ack, respond=respond)
 
     @commands.hybrid_command(
         name="lockinleft",

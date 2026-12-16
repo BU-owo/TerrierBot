@@ -37,7 +37,7 @@ class ServerLogCog(commands.Cog, name="ServerLog", description="Logs channel, ro
             return
 
         # lockinCog posts its own single consolidated embed for a lock-in
-        # transition's two role-mutating calls — skip the generic duplicate.
+        # transition's role swap — skip the generic duplicate.
         if is_role_log_suppressed(after.id):
             return
 
