@@ -70,7 +70,7 @@ Format: `path — description — commands — loaded?`. "Loaded?" reflects `bot
 - **warningsCog.py** (`moderation.warnings`, `"WarningsCog"`) — core warning system (issue/list/inspect/soft-remove/hard-delete), owns the canonical `warnings.db`. `=warn`, `=warncount`, `=warninfo`, `=mywarns`, `=warnremove` (hybrid); `/warnnullify` (slash only, mod-gated, permanently deletes a warning row regardless of `active` status — irreversible, distinct from `/warnremove`'s soft-delete). **In defaultCogs.**
 
 ### utility/
-- **embedCog.py** (`utility.embed`, `"Embed"`) — owner-only rich embed composer + several hardcoded "campaign" embed sequences (registration/housing/mod handbook/rules). `/embed [channel]` (owner, modal); `embed`, `embedreg`, `embedhousing`, `embedmodhandbook`, `embedrules` (prefix). **In defaultCogs.**
+- **embedCog.py** (`utility.embed`, `"Embed"`) — owner-only rich embed composer + several hardcoded "campaign" embed sequences (registration/housing/mod handbook/rules). `/embed [name] [channel]` and `=embed [channel] <name|json>` (owner): a name from `EMBED_PRESETS` posts that saved set, no name opens the modal / takes JSON, `=embed` alone lists the presets. **In defaultCogs.**
 - **helpCog.py** (`utility.help`, `"Help"`) — static categorized command-overview embed. `help` (prefix). **In defaultCogs.**
 - **membersCog.py** (`utility.members`, `"Members"`) — owner-only member export/prune-report CSV tools. `exportmembers`, `exportprunecandidates`, `exportmembersbycategory` (prefix, guild-only). **In defaultCogs.**
 - **testCog.py** (`utility.test`, `"Test"`) — connectivity check. `test` / `/test`; no-op `on_message` stub. **In defaultCogs.**

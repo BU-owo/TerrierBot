@@ -866,6 +866,66 @@ def _build_embedmodhandbook_sequence(server_owner_display: str) -> list[discord.
     return embeds
 
 
+def _build_embedrules_sequence() -> list[discord.Embed]:
+    RULES_CHANNEL = 1396542143803424768
+
+    embed = discord.Embed(
+        color=discord.Color.blurple(),
+        title="Terrier Hub Rules",
+        description=(
+            "1. No harassment or insults.\n"
+            "2. No bigotry, hate speech, hate symbols, or use of slurs.\n"
+            "3. Don't be edgy, provocative, or baiting in a way that upsets people or starts "
+            "needless arguments.\n"
+            "4. No spamming chat or misusing pings.\n"
+            "5. No doxxing identities or personal information, including sharing DMs without "
+            "permission.\n"
+            "6. No threats of harm or encouraging any behaviors that endanger health/safety.\n"
+            "7. No NSFW (sexual/flirting) or NSFL (gore/violent) content or language.\n"
+            "8. No scams allowed. Self-promotion requires prior approval.\n"
+            "9. Mods reserve the right to interpret, enforce, and change rules to keep the "
+            "community healthy.\n\n"
+            "Always follow [Discord Community Guidelines](https://discord.com/guidelines)."
+        ),
+    )
+    embed.add_field(
+        name="📚 Academic Integrity Policy",
+        value=(
+            "**ZERO TOLERANCE** for anything infringing university or professor policy.\n"
+            "Any academic misconduct results in a **ban**."
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="⚖️ Punishment",
+        value=(
+            "**Timeouts:** Mod discretion — for heated situations, spam, or disruption.\n"
+            "**Warning Policy:** Any violation results in a **warning**, viewable with `/mywarns`.\n"
+            "**Ban Policy:** Severe or repeated violations result in a **ban**.\n"
+            "*Use `/warnappeal` to appeal a warning.*"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="📣 Reporting",
+        value=(
+            "Ping **@Moderator** for help.\n"
+            "`/snitch` for an immediate, silent alert.\n"
+            f"Create a ticket in <#{RULES_CHANNEL}> to discuss a concern.\n"
+            "Use the Anonymous Feedback Form for anonymous feedback."
+        ),
+        inline=False,
+    )
+    embed.set_footer(
+        text=(
+            "This is an unofficial, student-run server not affiliated with Boston University. "
+            "Posts here don't reflect BU's views. Participate at your own discretion."
+        )
+    )
+
+    return [embed]
+
+
 class EmbedModal(discord.ui.Modal, title="Send Embed"):
     embed_title = discord.ui.TextInput(
         label="Title",
@@ -924,28 +984,84 @@ class EmbedModal(discord.ui.Modal, title="Send Embed"):
         await interaction.response.send_message("Embed sent! ✅", ephemeral=True)
 
 
+# Saved embed sets, posted with `/embed name:<preset>` or `=embed <preset>`.
+# Key (what you type) -> label (shown in the /embed dropdown and the =embed list).
+# To add one: write a _build_*_sequence function above, add it here, and add a
+# branch for it in EmbedCog._preset_embeds.
+EMBED_PRESETS: dict[str, str] = {
+    "rules": "Server rules",
+    "reg": "Course registration guide",
+    "housing": "Housing FAQ",
+    "2031faq": "Class of 2031 just-admitted FAQ",
+    "modhandbook": "Moderator handbook",
+}
+
+
+def _preset_list_text() -> str:
+    lines = [f"`{key}` — {label}" for key, label in EMBED_PRESETS.items()]
+    return (
+        "**Saved embeds:**\n" + "\n".join(lines) + "\n\n"
+        "Post one with `=embed <name>` (or `=embed #channel <name>`), or `/embed name:`.\n"
+        "Custom: `=embed {json}`, attach a .json file, or run `/embed` with no name."
+    )
+
+
 class EmbedCog(commands.Cog, name="Embed", description="Send rich embeds. Owner only."):
     def __init__(self, bot: TerrierBot):
         self.bot = bot
         print("Embed Cog Ready")
 
-    @app_commands.command(name="embed", description="Send a rich embed. (Owner only)")
-    @app_commands.describe(channel="Channel to send the embed to (defaults to current channel)")
+    async def _preset_embeds(self, key: str) -> list[discord.Embed]:
+        if key == "rules":
+            return _build_embedrules_sequence()
+        if key == "reg":
+            return _build_embedreg_sequence()
+        if key == "housing":
+            return _build_embedhousing_sequence()
+        if key == "2031faq":
+            return _build_embed2031faq_sequence()
+        if key == "modhandbook":
+            owner = await resolve_user(self.bot, _SERVER_OWNER_ID)
+            owner_display = f"<@{_SERVER_OWNER_ID}> (**{owner}**)" if owner is not None else f"<@{_SERVER_OWNER_ID}>"
+            return _build_embedmodhandbook_sequence(owner_display)
+        raise KeyError(key)
+
+    @app_commands.command(name="embed", description="Post a saved embed, or write a new one. (Owner only)")
+    @app_commands.describe(
+        name="Saved embed to post (leave empty to write a new one)",
+        channel="Channel to send to (defaults to this channel)",
+    )
+    @app_commands.choices(
+        name=[app_commands.Choice(name=label, value=key) for key, label in EMBED_PRESETS.items()]
+    )
     async def embed_slash(
-        self, interaction: discord.Interaction, channel: discord.TextChannel | discord.Thread | None = None
+        self,
+        interaction: discord.Interaction,
+        name: app_commands.Choice[str] | None = None,
+        channel: discord.TextChannel | discord.Thread | None = None,
     ):
         if not await self.bot.is_owner(interaction.user):
             await interaction.response.send_message("That command is not for you.", ephemeral=True)
             return
         target: discord.abc.Messageable = channel or interaction.channel  # type: ignore[assignment]
-        await interaction.response.send_modal(EmbedModal(target))
+        if name is None:
+            await interaction.response.send_modal(EmbedModal(target))
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        for embed in await self._preset_embeds(name.value):
+            await target.send(embed=embed)
+        await interaction.followup.send(f"Posted **{name.name}** ✅", ephemeral=True)
 
     @commands.command(name="embed")
     @commands.is_owner()
     async def send_embed(
         self, ctx: Context, channel: discord.TextChannel | discord.Thread | None = None, *, json_text: str = ""
     ):
-        """Send one or more rich embeds via JSON inline or attached file. (Owner only)
+        """Post a saved embed by name, or send custom embeds from JSON. (Owner only)
+
+        Saved:    =embed rules   /   =embed #channel housing
+        List:     =embed   (or =embed list)
 
         Formats:
           Single:   {"title": "...", "description": "..."}
@@ -959,8 +1075,26 @@ class EmbedCog(commands.Cog, name="Embed", description="Send rich embeds. Owner 
             raw = await ctx.message.attachments[0].read()
             json_text = raw.decode("utf-8")
 
-        if not json_text.strip():
-            _ = await ctx.send("Provide JSON inline or attach a .json/.txt file.")
+        key = json_text.strip().lower()
+        if not key or key == "list":
+            _ = await ctx.send(_preset_list_text())
+            return
+
+        if key in EMBED_PRESETS:
+            target_channel: discord.abc.Messageable = channel or ctx.channel
+            if channel is None or channel.id == ctx.channel.id:
+                try:
+                    await ctx.message.delete()
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
+            for embed in await self._preset_embeds(key):
+                await target_channel.send(embed=embed)
+            if channel is not None and channel.id != ctx.channel.id:
+                await ctx.message.add_reaction("✅")
+            return
+
+        if not json_text.lstrip().startswith(("{", "[")):
+            _ = await ctx.send(f"No saved embed called `{json_text.strip()}`.\n\n{_preset_list_text()}")
             return
 
         try:
@@ -1048,60 +1182,3 @@ class EmbedCog(commands.Cog, name="Embed", description="Send rich embeds. Owner 
             await target.send(embeds=embeds[i:i+10])
         if channel is not None:
             await ctx.message.add_reaction("✅")
-
-    @commands.command(name="embedreg")
-    async def embedreg(self, ctx: Context):
-        """Delete trigger message and post the registration embed sequence."""
-        try:
-            await ctx.message.delete()
-        except (discord.Forbidden, discord.HTTPException):
-            pass
-
-        for embed in _build_embedreg_sequence():
-            await ctx.channel.send(embed=embed)
-
-    @commands.command(name="embedhousing")
-    async def embedhousing(self, ctx: Context):
-        """Delete trigger message and post the housing FAQ embed sequence."""
-        try:
-            await ctx.message.delete()
-        except (discord.Forbidden, discord.HTTPException):
-            pass
-
-        for embed in _build_embedhousing_sequence():
-            await ctx.channel.send(embed=embed)
-
-    @commands.command(name="embed2031faq")
-    async def embed2031faq(self, ctx: Context):
-        """Delete trigger message and post the Class of 2031 just-admitted FAQ embed sequence."""
-        try:
-            await ctx.message.delete()
-        except (discord.Forbidden, discord.HTTPException):
-            pass
-
-        for embed in _build_embed2031faq_sequence():
-            await ctx.channel.send(embed=embed)
-
-    @commands.command(name="embedmodhandbook")
-    async def embedmodhandbook(self, ctx: Context):
-        """Delete trigger message and post the moderator handbook embed sequence."""
-        try:
-            await ctx.message.delete()
-        except (discord.Forbidden, discord.HTTPException):
-            pass
-
-        owner = await resolve_user(self.bot, _SERVER_OWNER_ID)
-        owner_display = f"<@{_SERVER_OWNER_ID}> (**{owner}**)" if owner is not None else f"<@{_SERVER_OWNER_ID}>"
-        for embed in _build_embedmodhandbook_sequence(owner_display):
-            await ctx.channel.send(embed=embed)
-
-    @commands.command(name="embedrules")
-    async def embedrules(self, ctx: Context):
-        """Delete trigger message and post the Terrier Hub rules embed."""
-        try:
-            await ctx.message.delete()
-        except (discord.Forbidden, discord.HTTPException):
-            pass
-
-        for embed in _build_embedrules_sequence():
-            await ctx.channel.send(embed=embed)
