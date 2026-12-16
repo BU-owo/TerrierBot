@@ -194,7 +194,7 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=reminderview` / `/reminderview` | See your upcoming reminders (only you can see the list) |
 | `=remindercancel` / `/remindercancel` | Pick one of your upcoming reminders from a dropdown to cancel it |
 | `=leavepolitics` / `/leavepolitics` | Leave the Politics role/channel (re-apply needed to rejoin) |
-| `=embedrules` | Post the Terrier Hub rules embed in this channel |
+| `=embed <name>` / `/embed` | Post a saved embed (`rules`, `reg`, `housing`, `2031faq`, `modhandbook`), or write a custom one; `=embed` alone lists them (owner only) |
 | `=sync` | Sync slash commands to the current server (owner only) |
 | `=cog load` / `=cog reload` / `=cog unload` / `=cog list` | Manage cogs during development or maintenance (owner only) |
 | `=postappealbutton` | Post the ban-appeal button in the appeals server (run once, owner only) |
