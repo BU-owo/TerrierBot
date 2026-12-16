@@ -244,15 +244,14 @@ def is_mod_log_suppressed(user_id: int, action: str) -> bool:
 
 
 # ── Cross-cog role-change-log suppression ────────────────────────────────────
-# lockinCog strips/restores a member's roles via two separate member.remove_
-# roles()/add_roles() calls (one for the member's stashed roles, one for the
-# lock-in role itself), each of which fires its own on_member_update gateway
-# event — without this, ServerLogCog would post two separate, uncorrelated
-# "roles updated" embeds for what's really one lock-in transition, instead of
-# lockinCog's own single consolidated embed. Call suppress_role_log(user_id)
-# right before each role-mutating call that's about to fire one of those
-# events (once per call — each call consumes one suppression), same
-# call-before-you-act pattern as suppress_mod_log above.
+# lockinCog swaps a member's roles in one member.edit(roles=...) call when a
+# lock-in starts or ends (falling back to per-role calls only if a restore's
+# single edit fails), and each call fires its own on_member_update gateway
+# event — without this, ServerLogCog would post a generic "roles updated"
+# embed on top of lockinCog's own consolidated lock-in embed. Call
+# suppress_role_log(user_id) right before each role-mutating call that's
+# about to fire one of those events (once per call — each call consumes one
+# suppression), same call-before-you-act pattern as suppress_mod_log above.
 
 _suppressed_role_log: dict[int, list[float]] = {}
 _ROLE_LOG_SUPPRESS_TTL_SECONDS = 30  # generous window to cover both sequential calls + gateway delay
@@ -261,7 +260,7 @@ _ROLE_LOG_SUPPRESS_TTL_SECONDS = 30  # generous window to cover both sequential 
 def suppress_role_log(user_id: int) -> None:
     """Mark one upcoming on_member_update role-change event for `user_id` so
     ServerLogCog skips logging it. Call once per role-mutating call you're
-    about to make (e.g. twice for a strip-then-add transition)."""
+    about to make."""
     _suppressed_role_log.setdefault(user_id, []).append(time.monotonic())
 
 
