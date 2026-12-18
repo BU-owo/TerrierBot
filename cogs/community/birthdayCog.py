@@ -67,7 +67,9 @@ class BirthdayCog(commands.Cog, name="Birthday", description="Birthday roles, an
         # the next tick instead of waiting until the following year.
         self.announced_today: dict[str, Any] = {"date": None, "user_ids": []}
         self.last_removed_date: str | None = None
-        self.current_holders: list[int] = []
+        # Sweep once after every (re)start too, so a role left behind by a
+        # crash or an outage mid-rollover gets cleaned up on the next boot.
+        self._swept_since_start = False
 
         self._load_state()
         self._migrate_seed()
@@ -84,7 +86,6 @@ class BirthdayCog(commands.Cog, name="Birthday", description="Birthday roles, an
             self.birthdays = sh.get("birthdays", {})
             self.announced_today = sh.get("birthday_announced_today", {"date": None, "user_ids": []})
             self.last_removed_date = sh.get("birthday_last_removed_date")
-            self.current_holders = sh.get("birthday_current_holders", [])
 
     def _save_birthdays(self) -> None:
         with shelve.open(SHELVE_FILE) as sh:
@@ -94,7 +95,6 @@ class BirthdayCog(commands.Cog, name="Birthday", description="Birthday roles, an
         with shelve.open(SHELVE_FILE) as sh:
             sh["birthday_announced_today"] = self.announced_today
             sh["birthday_last_removed_date"] = self.last_removed_date
-            sh["birthday_current_holders"] = self.current_holders
 
     def _migrate_seed(self) -> None:
         if not SEED_FILE.exists():
@@ -131,21 +131,30 @@ class BirthdayCog(commands.Cog, name="Birthday", description="Birthday roles, an
 
     @tasks.loop(minutes=5)
     async def birthday_task(self) -> None:
-        now = datetime.now(EASTERN)
-        today_str = now.date().isoformat()
+        # An uncaught exception permanently stops a tasks.loop, which would
+        # leave birthday roles stuck until the next restart.
+        try:
+            now = datetime.now(EASTERN)
+            today_str = now.date().isoformat()
 
-        is_new_day = self.announced_today.get("date") != today_str
-        if is_new_day:
-            self.announced_today = {"date": today_str, "user_ids": []}
-            self._save_task_state()
+            if self.announced_today.get("date") != today_str:
+                self.announced_today = {"date": today_str, "user_ids": []}
+                self._save_task_state()
 
-        # Runs on the first tick of a new day rather than waiting for an exact
-        # 23:59 tick, since a 5-minute loop's tick offset depends on bot start
-        # time and may never land on :59.
-        if is_new_day and today_str != self.last_removed_date:
-            await self._remove_expired_holders(today_str)
+            # Runs on the first tick of a new day (and the first tick after a
+            # restart) rather than at an exact time, since a 5-minute loop's
+            # tick offset depends on bot start time. last_removed_date is only
+            # recorded once the sweep actually ran, so a failed attempt is
+            # retried on the next tick instead of being skipped for the day.
+            if self.last_removed_date != today_str or not self._swept_since_start:
+                if await self._remove_expired_holders(now):
+                    self.last_removed_date = today_str
+                    self._swept_since_start = True
+                    self._save_task_state()
 
-        await self._assign_todays_birthdays(now)
+            await self._assign_todays_birthdays(now)
+        except Exception:
+            log.exception("birthdayCog: birthday_task tick failed")
 
     @birthday_task.before_loop
     async def before_birthday_task(self) -> None:
@@ -215,28 +224,31 @@ class BirthdayCog(commands.Cog, name="Birthday", description="Birthday roles, an
 
         for member in members_today:
             announced_ids.append(member.id)
-            if member.id not in self.current_holders:
-                self.current_holders.append(member.id)
 
         self._save_task_state()
 
-    async def _remove_expired_holders(self, today_str: str) -> None:
+    async def _remove_expired_holders(self, now: datetime) -> bool:
+        """Take the birthday role off everyone whose birthday isn't today.
+
+        Works from the role's actual members rather than a saved list, so it
+        also catches roles left over from a missed rollover, a restart, or a
+        manual grant. Returns False if the guild/role isn't available yet, so
+        the caller retries on the next tick.
+        """
         guild = self.bot.get_guild(MAIN_GUILD_ID)
         role = guild.get_role(BIRTHDAY_ROLE_ID) if guild is not None else None
+        if role is None:
+            return False
 
-        if guild is not None and role is not None:
-            for user_id in self.current_holders:
-                member = guild.get_member(user_id)
-                if member is None or role not in member.roles:
-                    continue
-                try:
-                    await member.remove_roles(role, reason="Birthday over")
-                except (discord.Forbidden, discord.HTTPException):
-                    log.warning("birthdayCog: couldn't remove birthday role from %s", user_id)
-
-        self.current_holders = []
-        self.last_removed_date = today_str
-        self._save_task_state()
+        for member in list(role.members):
+            entry = self.birthdays.get(str(member.id))
+            if entry is not None and entry.get("month") == now.month and entry.get("day") == now.day:
+                continue
+            try:
+                await member.remove_roles(role, reason="Birthday over")
+            except (discord.Forbidden, discord.HTTPException):
+                log.warning("birthdayCog: couldn't remove birthday role from %s", member.id)
+        return True
 
     # ---------- shared command logic ----------
 
