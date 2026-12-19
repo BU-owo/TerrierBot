@@ -3,13 +3,15 @@ from __future__ import annotations
 import re
 import shelve
 import time
+from datetime import datetime, timedelta, timezone
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 from bot import TerrierBot
 from ..campus.classCog import SCHOOL_SLUG
-from ..logging.logConfig import MAIN_GUILD_ID
+from ..logging.logConfig import MAIN_GUILD_ID, MOD_ROLE_ID
 
 SHELVE_FILE = "terrierbot.shelve"
 THREADS_KEY = "class_chat_threads"
@@ -41,6 +43,15 @@ MENTION_THRESHOLD = 3
 MENTION_WINDOW_SECONDS = 30 * 24 * 60 * 60  # 30 days
 NOTIFY_COOLDOWN_SECONDS = 60 * 60  # 1 hour
 
+# When False, mentioning a code that already has a class chat no longer posts
+# the "There's a class chat for X..." pointer. Turned off for the semester;
+# flip back to True to re-enable. Auto-creating new threads is unaffected.
+SUGGEST_EXISTING_THREADS = False
+
+# /cleanclasschats deletes bot-created class chats older than this with no
+# messages besides the starter post.
+STALE_THREAD_AGE = timedelta(days=30)
+
 # Department-code prefix -> forum tag name. Matched case-insensitively against
 # the forum's actual available_tags, so a prefix with no matching tag is
 # skipped instead of guessed at.
@@ -58,6 +69,12 @@ DEPARTMENT_TAG_NAMES: dict[str, str] = {
     "EE": "Engineering",
     "BE": "Engineering",
 }
+
+
+def _is_mod(interaction: discord.Interaction) -> bool:
+    return isinstance(interaction.user, discord.Member) and any(
+        r.id == MOD_ROLE_ID for r in interaction.user.roles
+    )
 
 
 async def setup(bot: TerrierBot):
@@ -172,7 +189,7 @@ class ClassChatCog(
         if thread is not None:
             self.thread_cache[code] = thread.id
             self._save_thread_cache()
-            if message.channel.id != thread.id:
+            if SUGGEST_EXISTING_THREADS and message.channel.id != thread.id:
                 await self._maybe_notify(
                     message,
                     code,
@@ -317,6 +334,91 @@ class ClassChatCog(
             if tag.name.casefold() == tag_name.casefold():
                 return [tag]
         return []
+
+    # ---------- cleanup command ----------
+
+    @app_commands.command(
+        name="cleanclasschats",
+        description="Delete bot-created class chats 30+ days old with no messages (mod only).",
+    )
+    @app_commands.guild_only()
+    @app_commands.check(_is_mod)
+    async def cleanclasschats(self, interaction: discord.Interaction):
+        forum = interaction.guild.get_channel(FORUM_CHANNEL_ID) if interaction.guild else None
+        if not isinstance(forum, discord.ForumChannel):
+            await interaction.response.send_message("Couldn't find the class chat forum.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        cutoff = datetime.now(timezone.utc) - STALE_THREAD_AGE
+        bot_id = self.bot.user.id if self.bot.user else None
+
+        threads: dict[int, discord.Thread] = {t.id: t for t in forum.threads}
+        try:
+            async for t in forum.archived_threads(limit=None):
+                threads.setdefault(t.id, t)
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+
+        deleted: list[str] = []
+        failed: list[str] = []
+        for thread in threads.values():
+            if thread.owner_id != bot_id:
+                continue
+            if thread.created_at is None or thread.created_at > cutoff:
+                continue
+            if await self._thread_has_replies(thread):
+                continue
+
+            name = thread.name
+            try:
+                await thread.delete(reason=f"Empty class chat cleanup by {interaction.user}")
+            except (discord.Forbidden, discord.HTTPException):
+                failed.append(name)
+                continue
+            deleted.append(name)
+            self._forget_thread(thread.id)
+
+        if not deleted and not failed:
+            await interaction.followup.send("No empty class chats older than 30 days.", ephemeral=True)
+            return
+
+        lines = []
+        if deleted:
+            lines.append(f"Deleted {len(deleted)} empty class chat(s): {', '.join(sorted(deleted))}")
+        if failed:
+            lines.append(f"Couldn't delete {len(failed)}: {', '.join(sorted(failed))}")
+        text = "\n".join(lines)
+        if len(text) > 2000:
+            text = text[:1997] + "..."
+        await interaction.followup.send(text, ephemeral=True)
+
+    @staticmethod
+    async def _thread_has_replies(thread: discord.Thread) -> bool:
+        """True if the thread has any message besides its starter post. Reads
+        history directly rather than trusting message_count, which is
+        unreliable for older threads. Errs on the side of keeping the thread
+        if history can't be read."""
+        try:
+            async for msg in thread.history(limit=2, oldest_first=True):
+                if msg.id != thread.id:
+                    return True
+        except (discord.Forbidden, discord.HTTPException):
+            return True
+        return False
+
+    def _forget_thread(self, thread_id: int) -> None:
+        """Drops cache/mention state for a deleted thread so its code starts
+        fresh toward the auto-create threshold."""
+        codes = [code for code, tid in self.thread_cache.items() if tid == thread_id]
+        if not codes:
+            return
+        for code in codes:
+            del self.thread_cache[code]
+            self.mentions.pop(code, None)
+        self._save_thread_cache()
+        self._save_mentions()
 
     # ---------- throttled reply ----------
 
