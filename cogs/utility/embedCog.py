@@ -377,6 +377,72 @@ def _build_embedhousing_sequence() -> list[discord.Embed]:
     return [embed1, embed2, embed3, embed4, embed5]
 
 
+def _build_embedhousingrank_sequence() -> list[discord.Embed]:
+    embed = discord.Embed(
+        color=discord.Color(0x81BCB9),
+        title="🏠 Housing Ranking Suggestions",
+        description=(
+            "Not sure how to rank your housing choices? Find what matters most to you "
+            "below. Each list goes from **best to worst** for that priority."
+        ),
+    )
+    embed.add_field(
+        name="🤝 I prioritize COMMUNITY",
+        value=(
+            "1. **Warren** or **West** *(pick by location)*\n"
+            "2. **Fenway**\n"
+            "3. **The Towers**\n"
+            "4. **KHC**\n"
+            "5. **Bay State Brownstones**\n"
+            "6. **HoJo** *(aka 575)*"
+        ),
+        inline=True,
+    )
+    embed.add_field(
+        name="🚿 I prioritize a PRIVATE BATHROOM",
+        value=(
+            "1. **HoJo** — shared with roommates\n"
+            "2. **KHC** — shared with suitemates\n"
+            "3. **Warren** — shared with floormates\n"
+            "4. **Bay State** — shared with floormates\n"
+            "5. **Fenway** — 50/50 chance\n"
+            "6. **The Towers** — ❌ no\n"
+            "7. **West** — ❌ no"
+        ),
+        inline=True,
+    )
+    # Zero-width spacer so the two rows of inline fields line up as a 2x2 grid.
+    embed.add_field(name="​", value="​", inline=False)
+    embed.add_field(
+        name="🛏️ I prioritize a DOUBLE ROOM",
+        value=(
+            "1. **The Towers** — all doubles\n"
+            "2. **Warren** — nearly all doubles\n"
+            "3. **West** — mostly doubles\n"
+            "4. **Fenway** — doubles & some triples\n"
+            "5. **KHC** — doubles & triples\n"
+            "6. **Bay State** — doubles & triples\n"
+            "7. **HoJo** — triples"
+        ),
+        inline=True,
+    )
+    embed.add_field(
+        name="📍 I prioritize LOCATION",
+        value=(
+            "1. **Warren**\n"
+            "2. **The Towers**\n"
+            "3. **HoJo**\n"
+            "4. **Bay State**\n"
+            "5. **KHC**\n"
+            "6. **West**\n"
+            "7. **Fenway**"
+        ),
+        inline=True,
+    )
+    embed.set_footer(text="These are community suggestions. Your experience may vary!")
+    return [embed]
+
+
 def _build_embed2031faq_sequence() -> list[discord.Embed]:
     embed1 = discord.Embed(
         color=discord.Color(0xFFC15E),
@@ -992,6 +1058,7 @@ EMBED_PRESETS: dict[str, str] = {
     "rules": "Server rules",
     "reg": "Course registration guide",
     "housing": "Housing FAQ",
+    "housingrank": "Housing ranking suggestions",
     "2031faq": "Class of 2031 just-admitted FAQ",
     "modhandbook": "Moderator handbook",
 }
@@ -1018,6 +1085,8 @@ class EmbedCog(commands.Cog, name="Embed", description="Send rich embeds. Owner 
             return _build_embedreg_sequence()
         if key == "housing":
             return _build_embedhousing_sequence()
+        if key == "housingrank":
+            return _build_embedhousingrank_sequence()
         if key == "2031faq":
             return _build_embed2031faq_sequence()
         if key == "modhandbook":
