@@ -19,6 +19,7 @@ async def setup(bot: TerrierBot):
     await bot.add_cog(BeanCog(bot))
 
 
+
 class BeanCog(
     commands.Cog,
     name="Bean",
