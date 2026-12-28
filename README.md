@@ -160,6 +160,7 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=feedbacksetup` / `/feedbacksetup` | Post the anonymous feedback prompt |
 | `/starboard ...` | Configure the starboard (Manage Server required) |
 | `/thankyou` | Post the Thanksgiving thank-you form embed with a "Write a Thank You" button (Manage Server required). Submitters get an ephemeral confirmation and can submit as many as they want |
+| `/resolutionsetup` | Post the New Year's resolution embed in the current channel (mod role required). Its button opens a private form that members can reopen to edit until Jan 15, 2027 at 11:59 PM ET. Entries are kept in `~/terrierbot_data/resolutions.db` |
 | `/thankfulexport` | Download every thank-you submission as a CSV in the Google Sheet's column order (Manage Server required) |
 | *(no command)* Thanksgiving nudges | Through Fri 11/27 at noon ET, a member who sends 10+ messages within 10 minutes gets a reply nudging them to fill out the thank-you form, with a "Write a Thank You" button that opens it directly (once per member per day, at most one nudge per channel every 5 minutes, mod/log category excluded). Turns itself off after the event |
 | *(no command)* `@Eventee`, `@Foodee`, etc. | Community ping roles are pinged directly. Pinging any of them again within 30 minutes of your last ping (even a different role) deletes the message and auto-times-out the member for 30 minutes (mods and Support exempt) |
