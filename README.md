@@ -30,6 +30,7 @@ TerrierBot currently supports:
 - Silent message-edit tracking, viewable on demand by mods through `viewedits` (reply, ID, or link) without auto-posting every edit to the logs
 - Thanksgiving thank-you form through `thankyou`: posts an embed whose button opens a pop-up Discord form (their name, why you're thankful, optional sign-off). Submissions are saved, appended to the Google Sheet when `sheets_service_account.json` is present, and exportable as CSV with `thankfulexport`
 - Thanksgiving week nudges: very active chatters get a playful reminder with a button that opens the thank-you form (runs through Friday 11/27 at noon ET)
+- New Year's resolutions through `resolutionsetup`: an embed whose button opens a private form (your 2027 resolution, plus an optional message to future you), editable until Jan 15, 2027 and saved for a December follow-up
 - December owodvent calendar: a daily gift embed whose first clicker reveals that day's picture (images come from a mod upload channel), with past days viewable through `advent`
 - "Make it a Quote" through `quote`: renders any message as a shareable quote image, with buttons to swap between Classic, Sunset, Last words (gravestone), and Greentext styles (fonts bundled in `assets/fonts/`, DejaVu license)
 - Full member export through `exportall`: a CSV of every member's names, roles, join date and message activity level, DMed to the mod who ran it
