@@ -113,7 +113,13 @@ class ResolutionModal(discord.ui.Modal, title="Your 2027 New Year's Resolution")
             max_length=MAX_CHARS,
             required=False,
         )
-        self.add_item(discord.ui.Label(text="In 2027...", component=self.resolution))
+        self.add_item(
+            discord.ui.Label(
+                text="My 2027 New Year's resolution!",
+                description="In 2027...",
+                component=self.resolution,
+            )
+        )
         # Labels cap at 45 characters, so the full prompt goes in the description.
         self.add_item(
             discord.ui.Label(
