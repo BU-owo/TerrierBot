@@ -18,6 +18,7 @@ SHELVE_FILE = "terrierbot.shelve"
 _EXTERNAL_DATA_DIR = os.path.join(os.path.expanduser("~"), "terrierbot_data")
 _CASE_DB = os.path.join(_EXTERNAL_DATA_DIR, "casedb.sqlite3")
 _WARNINGS_DB = os.path.join(_EXTERNAL_DATA_DIR, "warnings.db")
+_RESOLUTIONS_DB = os.path.join(_EXTERNAL_DATA_DIR, "resolutions.db")
 
 # Repo-root data/ folder — banCog.py is the same three-folders-up path.
 _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data")
@@ -194,6 +195,19 @@ class DeleteUserDataCog(
             conn.close()
         return [f"{os.path.basename(db_path)}[{table}]: {count} row(s)"] if count else []
 
+    def _handle_resolutions(self, user_id: int, *, apply: bool) -> list[str]:
+        if not os.path.exists(_RESOLUTIONS_DB):
+            return []
+        conn = sqlite3.connect(_RESOLUTIONS_DB)
+        try:
+            count = conn.execute("SELECT COUNT(*) FROM resolutions WHERE user_id = ?", (user_id,)).fetchone()[0]
+            if count and apply:
+                conn.execute("DELETE FROM resolutions WHERE user_id = ?", (user_id,))
+                conn.commit()
+        finally:
+            conn.close()
+        return [f"resolutions.db[resolutions]: {count} row(s)"] if count else []
+
     def _handle_tempbans(self, user_id: int, *, apply: bool) -> list[str]:
         if not os.path.exists(_TEMPBANS_FILE):
             return []
@@ -253,6 +267,7 @@ class DeleteUserDataCog(
         lines += self._handle_shelve(user_id, apply=apply)
         lines += self._handle_sqlite(_CASE_DB, "cases", user_id, apply=apply)
         lines += self._handle_sqlite(_WARNINGS_DB, "warnings", user_id, apply=apply)
+        lines += self._handle_resolutions(user_id, apply=apply)
         lines += self._handle_tempbans(user_id, apply=apply)
         lines += self._handle_modvotes(user_id, apply=apply)
         lines += self._handle_softpings(user_id, apply=apply)
