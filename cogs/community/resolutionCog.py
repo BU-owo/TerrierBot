@@ -32,8 +32,8 @@ EMBED_TITLE = "Set your 2027 New Year's Resolution!"
 EMBED_TEXT = (
     "Privately share your goals and hopes for 2027 before January 15th, and Terrier Bot "
     "will follow up with you in December of 2027!\n\n"
-    "Moderators and server members will NOT be able to see it, as it will be securely "
-    "stored in the Oracle database."
+    "Moderators and server members will NOT be able to see it, as it will be stored "
+    "privately on the bot's server."
 )
 CLOSED_MESSAGE = "Resolutions for 2027 are locked in now! See you in December 👀"
 
