@@ -30,6 +30,7 @@ TerrierBot currently supports:
 - Silent message-edit tracking, viewable on demand by mods through `viewedits` (reply, ID, or link) without auto-posting every edit to the logs
 - Thanksgiving thank-you form through `thankyou`: posts an embed whose button opens a pop-up Discord form (their name, why you're thankful, optional sign-off). Submissions are saved, appended to the Google Sheet when `sheets_service_account.json` is present, and exportable as CSV with `thankfulexport`
 - Thanksgiving week nudges: very active chatters get a playful reminder with a button that opens the thank-you form (runs through Friday 11/27 at noon ET)
+- New Year's resolutions through `resolutionsetup`: an embed whose button opens a private form (your 2027 resolution, plus an optional message to future you), editable until Jan 15, 2027 and saved for a December follow-up
 - December owodvent calendar: a daily gift embed whose first clicker reveals that day's picture (images come from a mod upload channel), with past days viewable through `advent`
 - "Make it a Quote" through `quote`: renders any message as a shareable quote image, with buttons to swap between Classic, Sunset, Last words (gravestone), and Greentext styles (fonts bundled in `assets/fonts/`, DejaVu license)
 - Full member export through `exportall`: a CSV of every member's names, roles, join date and message activity level, DMed to the mod who ran it
@@ -160,6 +161,7 @@ Most commands support the `=` prefix, and many also support slash commands. The 
 | `=feedbacksetup` / `/feedbacksetup` | Post the anonymous feedback prompt |
 | `/starboard ...` | Configure the starboard (Manage Server required) |
 | `/thankyou` | Post the Thanksgiving thank-you form embed with a "Write a Thank You" button (Manage Server required). Submitters get an ephemeral confirmation and can submit as many as they want |
+| `/resolutionsetup` | Post the New Year's resolution embed in the current channel (mod role required). Its button opens a private form that members can reopen to edit until Jan 15, 2027 at 11:59 PM ET. Entries are kept in `~/terrierbot_data/resolutions.db` |
 | `/thankfulexport` | Download every thank-you submission as a CSV in the Google Sheet's column order (Manage Server required) |
 | *(no command)* Thanksgiving nudges | Through Fri 11/27 at noon ET, a member who sends 10+ messages within 10 minutes gets a reply nudging them to fill out the thank-you form, with a "Write a Thank You" button that opens it directly (once per member per day, at most one nudge per channel every 5 minutes, mod/log category excluded). Turns itself off after the event |
 | *(no command)* `@Eventee`, `@Foodee`, etc. | Community ping roles are pinged directly. Pinging any of them again within 30 minutes of your last ping (even a different role) deletes the message and auto-times-out the member for 30 minutes (mods and Support exempt) |
