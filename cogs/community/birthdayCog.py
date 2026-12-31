@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import io
-import json
 import logging
 import shelve
 from datetime import date, datetime
-from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -23,9 +21,6 @@ BIRTHDAY_ANNOUNCE_CHANNEL_ID = 1396542256445391069
 EASTERN = ZoneInfo("America/New_York")
 BIRTHDAY_GIF_URL = "https://tenor.com/view/happy-birthday-cute-dog-puppy-gif-16118582"
 SHELVE_FILE = "terrierbot.shelve"
-# One-time (repeatable, no-op after first success) import of birthdays collected
-# by the old birthday bot before it was replaced by this cog.
-SEED_FILE = Path("data/birthday_migration.json")
 
 MONTH_NAMES = [
     "January", "February", "March", "April", "May", "June",
@@ -72,7 +67,6 @@ class BirthdayCog(commands.Cog, name="Birthday", description="Birthday roles, an
         self._swept_since_start = False
 
         self._load_state()
-        self._migrate_seed()
 
         self.birthday_task.start()
 
@@ -95,33 +89,6 @@ class BirthdayCog(commands.Cog, name="Birthday", description="Birthday roles, an
         with shelve.open(SHELVE_FILE) as sh:
             sh["birthday_announced_today"] = self.announced_today
             sh["birthday_last_removed_date"] = self.last_removed_date
-
-    def _migrate_seed(self) -> None:
-        if not SEED_FILE.exists():
-            return
-        try:
-            with open(SEED_FILE, "r", encoding="utf-8") as f:
-                seed = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            log.exception("birthdayCog: failed to read seed file %s", SEED_FILE)
-            return
-
-        imported = 0
-        for user_id, entry in seed.items():
-            if user_id in self.birthdays:
-                continue
-            month = entry.get("month")
-            day = entry.get("day")
-            if not isinstance(month, int) or not isinstance(day, int):
-                continue
-            if month not in MONTH_DAYS or not (1 <= day <= MONTH_DAYS[month]):
-                continue
-            self.birthdays[user_id] = {"month": month, "day": day}
-            imported += 1
-
-        if imported:
-            self._save_birthdays()
-            log.info("birthdayCog: imported %d birthday(s) from seed file", imported)
 
     @staticmethod
     def _is_mod(user: discord.abc.User) -> bool:

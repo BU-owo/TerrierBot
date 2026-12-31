@@ -105,7 +105,6 @@ Shared flat key-value store, opened independently by each cog via `shelve.open("
 - **`warnings.db`** — owned by warningsCog. Table `warnings(id PK, user_id, moderator_id, rule, reason, warned_at, expires_at, active DEFAULT 1, removed_via)`. Read/written directly (by file path + schema, no shared accessor) by caseLogCog.py and warnAppealCog.py in addition to warningsCog.py itself.
 
 ### JSON — under `data/`
-- **`data/birthday_migration.json`** (committed) — one-time idempotent seed, `{user_id_str: {month:int, day:int}}`. Consumed only by birthdayCog.
 - **`data/scam_hashes.json`** (gitignored, present locally) — `list[str]` perceptual-hash hex strings. Owned by scamImageCog; falls back to a hardcoded 5-hash seed list if the file is absent.
 - **`data/tempbans.json`** (gitignored, runtime-generated, not currently present) — `{"guild_id:user_id": {user_id, guild_id, unban_at, reason}}`. Owned by banCog.
 - **`data/modvotes.json`** (gitignored, runtime-generated, not currently present) — `{"votes": {vote_id: {...}}, "sticky_by_channel": {channel_id: vote_id}}`. Owned by modvoteCog.
