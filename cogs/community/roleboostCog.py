@@ -8,6 +8,7 @@ from discord.ext import commands
 
 from bot import TerrierBot, Context
 from cogs.logging.logConfig import LogChannels, MOD_ROLE_ID
+from cogs.community.roleGuard import cannot_grant_reason
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +71,11 @@ class RoleBoostCog(
                 f"{user.display_name} doesn't have the booster role, so this can't be applied.",
                 ephemeral=True,
             )
+            return
+
+        reason = cannot_grant_reason(author, role)
+        if reason is not None:
+            await ctx.send(reason, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
             return
 
         # All checks passed — defer now. user.add_roles() below is a network
