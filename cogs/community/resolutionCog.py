@@ -14,7 +14,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from bot import TerrierBot
+from bot import Context, TerrierBot
 from ..logging.logConfig import MOD_ROLE_ID
 
 EASTERN = ZoneInfo("America/New_York")
@@ -91,6 +91,18 @@ def _save(user_id: int, resolution: str, future_message: str) -> None:
                    updated_at = excluded.updated_at""",
             (user_id, RESOLUTION_YEAR, resolution, future_message, now, now),
         )
+
+
+def build_followup_embed(resolution: str, future_message: str) -> discord.Embed:
+    """The December DM: what someone wrote back in January."""
+    embed = discord.Embed(
+        title=f"Your {RESOLUTION_YEAR} New Year's resolution is back! 🐾",
+        description=f"**In {RESOLUTION_YEAR}...**\n{resolution}",
+        color=discord.Color.gold(),
+    )
+    if future_message:
+        embed.add_field(name="Your message to yourself", value=future_message, inline=False)
+    return embed
 
 
 # ── Form UI ───────────────────────────────────────────────────────────────────
@@ -201,3 +213,18 @@ class ResolutionCog(
             return
         embed = discord.Embed(title=EMBED_TITLE, description=EMBED_TEXT, color=discord.Color.gold())
         await interaction.response.send_message(embed=embed, view=ResolutionView())
+
+    @commands.command(name="resolutiontest")
+    @commands.is_owner()
+    async def resolutiontest(self, ctx: Context) -> None:
+        """DM yourself your own saved resolution, to test the December DM. (Owner only)"""
+        saved = _load(ctx.author.id)
+        if saved is None:
+            await ctx.send("You haven't saved a resolution yet! Click the button on the embed first.")
+            return
+        try:
+            await ctx.author.send(embed=build_followup_embed(*saved))
+        except discord.Forbidden:
+            await ctx.send("I couldn't DM you. Check that your DMs are open for this server!")
+            return
+        await ctx.send("Sent! Check your DMs 🐾")
