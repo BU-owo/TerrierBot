@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 from bot import TerrierBot, Context
 from ..logging.logConfig import MOD_ROLE_ID
+from .roleGuard import RESERVED_ROLE_IDS, cannot_grant_reason, unsafe_role_reason
 
 MESSAGE_LINK_PATTERN = re.compile(
     r"https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/(\d+)/(\d+)/(\d+)"
@@ -68,6 +69,17 @@ class RoleButtonView(discord.ui.View):
         role = interaction.guild.get_role(self.role_id)
         if role is None:
             await interaction.response.send_message("That role no longer exists.", ephemeral=True)
+            return
+
+        # Checked on every click, since a role can gain permissions after its
+        # buttons were posted. Removing is fine unless the role is reserved
+        # (nobody should be able to click their way out of a hardmute).
+        if (add or role.id in RESERVED_ROLE_IDS) and unsafe_role_reason(role) is not None:
+            await interaction.response.send_message(
+                f"The {role.mention} role can't be changed with a button right now. Please let a mod know.",
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
             return
 
         has_role = role in interaction.user.roles
@@ -169,6 +181,17 @@ class ReactionRoleCog(commands.Cog, name="ReactionRole", description="Self-assig
             await interaction.response.send_message(f"No preset named `{preset}`.", ephemeral=True)
             return
 
+        role = interaction.guild.get_role(data["role_id"])
+        if role is None:
+            await interaction.response.send_message("That preset's role no longer exists.", ephemeral=True)
+            return
+        reason = cannot_grant_reason(interaction.user, role)
+        if reason is not None:
+            await interaction.response.send_message(
+                reason, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
+            return
+
         embed = discord.Embed(title=data.get("title"), description=data["description"], color=discord.Color.blurple())
         await interaction.channel.send(embed=embed, view=RoleButtonView(data))
         await interaction.response.send_message("Reaction role posted.", ephemeral=True)
@@ -194,6 +217,13 @@ class ReactionRoleCog(commands.Cog, name="ReactionRole", description="Self-assig
     ):
         if name in self.presets:
             await interaction.response.send_message(f"A preset named `{name}` already exists.", ephemeral=True)
+            return
+
+        reason = cannot_grant_reason(interaction.user, role)
+        if reason is not None:
+            await interaction.response.send_message(
+                reason, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
             return
 
         parsed_emoji = discord.PartialEmoji.from_str(emoji)
