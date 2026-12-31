@@ -15,3 +15,5 @@ sheets_service_account.json
 sheets_service_account.json
 # Thank-you form exports (people's private messages) — never commit
 data/*Responses*.xlsx
+# Member birthdays: personal data, never commit
+data/birthday*.json
